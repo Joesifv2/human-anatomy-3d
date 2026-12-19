@@ -4,131 +4,225 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Human Anatomy 3D Viewer</title>
+<link rel="preconnect" href="https://rsms.me/">
+<link rel="stylesheet" href="https://rsms.me/inter/inter.css">
 <style>
   :root {
-    --bg:#0d0f12; --panel:rgba(22,25,30,.92); --panel2:#1d2127; --line:rgba(255,255,255,.08);
-    --text:#eceae6; --muted:#9a9ea6; --accent:#e8b95a; --accent2:#f3d48f; --danger:#e06c5a;
-    --r:12px; --shadow:0 10px 30px rgba(0,0,0,.45);
+    --bg:#0b0c0f; --glass:rgba(24,26,32,.62); --glass2:rgba(30,33,40,.82); --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.14);
+    --text:#f2f1ee; --soft:#c9c8c4; --muted:#8d9098; --accent:#e8b95a; --accent2:#f5d68f; --accentBg:rgba(232,185,90,.14);
+    --shadow:0 18px 50px rgba(0,0,0,.45), 0 2px 8px rgba(0,0,0,.25); --ease:cubic-bezier(.2,.8,.2,1);
   }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
-  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; overflow:hidden; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); overflow:hidden;
+    font:15px/1.6 "Inter", system-ui, -apple-system, "Segoe UI", sans-serif; font-feature-settings:"cv11","ss01"; -webkit-font-smoothing:antialiased; }
+  @supports (font-variation-settings: normal) { html, body { font-family:"InterVariable", "Inter", system-ui, sans-serif; } }
   button { font:inherit; color:inherit; }
-  .icon { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none; }
-  #stage { position:fixed; inset:0; background:radial-gradient(ellipse at 50% 45%, #2a211b 0%, #121316 55%, #090a0c 100%); }
-  canvas { display:block; width:100%; height:100%; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .icon { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+
+  /* backdrop: studio gradient, soft glow behind the body, blurred far lights, vignette */
+  #stage { position:fixed; inset:0; background:radial-gradient(120% 90% at 50% 40%, #1d1a18 0%, #111215 55%, #08090b 100%); }
+  #stage::before { content:""; position:absolute; left:50%; top:46%; width:min(70vh,70vw); height:min(95vh,95vw); transform:translate(-50%,-50%);
+    background:radial-gradient(closest-side, rgba(232,185,90,.16), rgba(232,185,90,.05) 55%, transparent); filter:blur(10px); pointer-events:none; }
+  #stage::after { content:""; position:absolute; inset:0; background:radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.55) 100%); pointer-events:none; }
+  .bokeh { position:fixed; border-radius:50%; filter:blur(60px); opacity:.2; pointer-events:none; }
+  canvas { display:block; width:100%; height:100%; position:relative; }
+
+  /* glass surfaces */
+  .glass { background:var(--glass); border:1px solid var(--line); box-shadow:var(--shadow); backdrop-filter:blur(22px) saturate(150%); -webkit-backdrop-filter:blur(22px) saturate(150%); }
+  .pill { border-radius:999px; }
+  .pbtn { display:inline-flex; align-items:center; gap:8px; height:42px; padding:0 16px; border-radius:999px; cursor:pointer; border:1px solid var(--line);
+    background:var(--glass); backdrop-filter:blur(22px) saturate(150%); -webkit-backdrop-filter:blur(22px) saturate(150%); box-shadow:var(--shadow);
+    transition:border-color .2s, background .2s, box-shadow .2s, color .2s, transform .2s var(--ease); white-space:nowrap; font-weight:500; font-size:14px; }
+  .pbtn:hover { border-color:rgba(232,185,90,.55); box-shadow:var(--shadow), 0 0 0 4px rgba(232,185,90,.1), 0 0 22px rgba(232,185,90,.18); color:var(--accent2); }
+  .pbtn:active { transform:scale(.97); }
+  .pbtn.on { color:var(--accent2); border-color:rgba(232,185,90,.55); background:var(--accentBg); }
 
   /* top bar */
-  #top { position:fixed; top:12px; left:12px; right:12px; display:flex; align-items:center; gap:10px; pointer-events:none; z-index:5; }
+  #top { position:fixed; top:16px; left:16px; right:16px; display:flex; align-items:center; gap:12px; pointer-events:none; z-index:6; }
   #top > * { pointer-events:auto; }
-  .brand { font-weight:600; font-size:16px; letter-spacing:.02em; padding:8px 14px; background:var(--panel); border:1px solid var(--line); border-radius:999px; box-shadow:var(--shadow); }
-  .brand span { color:var(--accent); }
-  #searchWrap { position:relative; margin:0 auto; width:min(420px, 45vw); }
-  #search { width:100%; padding:10px 14px 10px 38px; border-radius:999px; border:1px solid var(--line); background:var(--panel); color:var(--text); font:inherit; box-shadow:var(--shadow); outline:none; }
-  #search:focus { border-color:var(--accent); }
-  #searchWrap .icon { position:absolute; left:13px; top:50%; transform:translateY(-50%); color:var(--muted); }
-  #results { position:absolute; top:calc(100% + 6px); left:0; right:0; background:var(--panel2); border:1px solid var(--line); border-radius:var(--r); box-shadow:var(--shadow); max-height:320px; overflow:auto; display:none; }
-  #results button { all:unset; display:flex; justify-content:space-between; gap:10px; width:100%; box-sizing:border-box; padding:8px 12px; cursor:pointer; }
-  #results button:hover, #results button.on { background:rgba(255,255,255,.06); }
-  #results small { color:var(--muted); }
-  .round { width:40px; height:40px; border-radius:50%; display:grid; place-items:center; background:var(--panel); border:1px solid var(--line); cursor:pointer; box-shadow:var(--shadow); }
-  .round:hover { border-color:var(--accent); color:var(--accent2); }
+  .brand { display:flex; align-items:center; gap:10px; height:42px; padding:0 16px 0 8px; border-radius:999px; font-weight:600; font-size:15px; letter-spacing:-.01em; }
+  .brand .logo { width:28px; height:28px; border-radius:50%; background:linear-gradient(145deg,#f5d68f,#c9913a); display:grid; place-items:center; color:#1b1408; }
+  .brand .logo svg { width:17px; height:17px; stroke:#1b1408; stroke-width:2; fill:none; stroke-linecap:round; stroke-linejoin:round; }
+  .brand b { color:var(--accent); font-weight:600; }
+  #searchWrap { position:relative; margin:0 auto; width:min(440px, 42vw); }
+  #search { width:100%; height:42px; padding:0 16px 0 42px; border-radius:999px; border:1px solid var(--line); background:var(--glass); color:var(--text); font:inherit; font-size:14px;
+    box-shadow:var(--shadow); outline:none; backdrop-filter:blur(22px) saturate(150%); -webkit-backdrop-filter:blur(22px) saturate(150%); transition:border-color .2s, box-shadow .2s; }
+  #search::placeholder { color:var(--muted); }
+  #search:focus { border-color:rgba(232,185,90,.6); box-shadow:var(--shadow), 0 0 0 4px rgba(232,185,90,.12); }
+  #searchWrap > .icon { position:absolute; left:15px; top:50%; transform:translateY(-50%); color:var(--muted); }
+  #results { position:absolute; top:calc(100% + 8px); left:0; right:0; border-radius:16px; max-height:340px; overflow:auto; display:none; padding:6px; background:var(--glass2); }
+  #results button { all:unset; display:flex; justify-content:space-between; gap:12px; width:100%; box-sizing:border-box; padding:9px 12px; border-radius:10px; cursor:pointer; font-size:14px; }
+  #results button:hover, #results button.on { background:rgba(255,255,255,.07); }
+  #results small { color:var(--muted); font-size:12.5px; }
+  .iconbtn { width:42px; padding:0; justify-content:center; }
 
   /* panels */
-  .panel { position:fixed; background:var(--panel); border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow); backdrop-filter:blur(8px); z-index:4; }
-  #left { top:66px; left:12px; bottom:12px; width:320px; display:flex; flex-direction:column; transform:translateX(calc(-100% - 24px)); visibility:hidden; transition:transform .25s ease, visibility .25s; }
-  #left.show { transform:none; visibility:visible; }
-  #left header, #card header { padding:14px 16px 10px; border-bottom:1px solid var(--line); }
-  h2 { margin:0; font-size:15px; font-weight:600; }
-  .sub { color:var(--muted); font-size:12px; margin-top:2px; }
-  .seg { display:flex; background:rgba(255,255,255,.05); border-radius:999px; padding:3px; margin-top:10px; }
-  .seg button { flex:1; border:0; background:none; padding:6px 8px; border-radius:999px; cursor:pointer; color:var(--muted); font-size:12.5px; }
+  .panel { position:fixed; border-radius:22px; z-index:5; display:flex; flex-direction:column; overflow:hidden; }
+  #left { top:74px; left:16px; bottom:16px; width:356px; transform:translateX(calc(-100% - 32px)); opacity:0; visibility:hidden;
+    transition:transform .4s var(--ease), opacity .3s, visibility .4s; }
+  #left.show { transform:none; opacity:1; visibility:visible; }
+  .phead { padding:22px 22px 16px; }
+  h2 { margin:0; font-size:17px; font-weight:650; letter-spacing:-.015em; }
+  .sub { color:var(--muted); font-size:13px; margin-top:3px; line-height:1.45; }
+  .seg { display:flex; background:rgba(255,255,255,.05); border-radius:999px; padding:4px; margin-top:16px; }
+  .seg button { flex:1; border:0; background:none; padding:7px 10px; border-radius:999px; cursor:pointer; color:var(--muted); font-size:13px; font-weight:500; transition:background .25s, color .25s; }
   .seg button.on { background:var(--accent); color:#1b1408; font-weight:600; }
-  #tree { overflow-y:auto; flex:1; padding:6px 8px; }
-  .row { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:10px; }
-  .row:hover { background:rgba(255,255,255,.04); }
-  .row .dot { width:12px; height:12px; border-radius:4px; flex:none; }
-  .row .name { flex:1; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .row .count { color:var(--muted); font-size:11.5px; }
-  .row.off .name, .row.off .dot { opacity:.4; }
-  .ib { border:0; background:none; width:28px; height:28px; border-radius:8px; display:grid; place-items:center; cursor:pointer; color:var(--muted); }
-  .ib:hover { background:rgba(255,255,255,.08); color:var(--text); }
-  .chev { transition:transform .15s; }
-  .open > .row .chev { transform:rotate(90deg); }
-  .kids { display:none; margin-left:18px; border-left:1px solid var(--line); padding-left:4px; }
-  .open > .kids { display:block; }
+  .seglabel { font-size:11.5px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; margin:18px 0 0; font-weight:600; }
+  .divider { height:1px; background:var(--line); margin:0 22px; }
+  #tree { overflow-y:auto; flex:1; padding:10px 8px; }
+  .row { display:flex; align-items:center; gap:6px; padding:6px 4px; border-radius:12px; transition:background .2s; min-height:44px; }
+  .row:hover { background:rgba(255,255,255,.045); }
+  .badge { width:30px; height:30px; border-radius:50%; display:grid; place-items:center; flex:none; }
+  .badge .icon { width:16px; height:16px; }
+  .kids .badge { width:10px; height:10px; }
+  .row .name { flex:1; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:14px; }
   .row.sys .name { font-weight:550; }
-  #left footer { display:flex; gap:8px; padding:10px 12px; border-top:1px solid var(--line); }
-  .btn { flex:1; border:1px solid var(--line); background:rgba(255,255,255,.04); padding:8px 10px; border-radius:10px; cursor:pointer; }
-  .btn:hover { border-color:var(--accent); color:var(--accent2); }
+  .row.off .name, .row.off .badge { opacity:.38; }
+  .ib { border:0; background:none; width:32px; height:32px; border-radius:50%; display:grid; place-items:center; cursor:pointer; color:var(--muted); transition:background .2s, color .2s; flex:none; }
+  .ib:hover { background:rgba(255,255,255,.09); color:var(--text); }
+  .chevb { width:24px; }
+  .chev { transition:transform .25s var(--ease); width:15px; height:15px; }
+  .open > .row .chev { transform:rotate(90deg); }
+  .kids { display:none; margin-left:22px; padding-left:6px; border-left:1px solid var(--line); }
+  .open > .kids { display:block; animation:fadeIn .3s var(--ease); }
+  @keyframes fadeIn { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:none; } }
+  .pfoot { display:flex; gap:10px; padding:14px 16px 16px; }
+  .btn { flex:1; height:40px; border:1px solid var(--line); background:rgba(255,255,255,.04); border-radius:999px; cursor:pointer; font-weight:500; font-size:13.5px; transition:border-color .2s, color .2s, background .2s; }
+  .btn:hover { border-color:rgba(232,185,90,.55); color:var(--accent2); }
 
   /* part card */
-  #card { top:66px; right:12px; bottom:12px; width:340px; display:none; flex-direction:column; }
-  #card.show { display:flex; }
-  #card .crumbs { color:var(--muted); font-size:12px; }
-  #cName { font-size:20px; font-weight:600; margin:4px 0 2px; line-height:1.2; }
-  .chip { display:inline-flex; align-items:center; gap:6px; font-size:12px; padding:2px 8px; border-radius:999px; background:rgba(255,255,255,.06); margin-top:6px; }
-  #closeCard { position:absolute; top:10px; right:10px; }
-  .actions { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; padding:12px 16px; border-bottom:1px solid var(--line); }
-  .actions button { border:1px solid var(--line); background:rgba(255,255,255,.04); border-radius:10px; padding:7px 2px 5px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:3px; font-size:11.5px; }
-  .actions button:hover { border-color:var(--accent); color:var(--accent2); }
-  .actions kbd { font:10px ui-monospace,monospace; color:var(--muted); }
-  #cBody { overflow-y:auto; padding:12px 16px 18px; flex:1; }
-  #cBody h4 { margin:14px 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--accent); }
-  #cBody h5 { margin:10px 0 2px; font-size:13px; }
-  #cBody p { margin:0 0 8px; color:#d7d4ce; }
-  #moreBtn { border:0; background:none; color:var(--accent); cursor:pointer; padding:2px 0; font-weight:600; }
-  #cBody ul { margin:0 0 8px; padding-left:18px; color:#d7d4ce; }
-  .facts { background:rgba(232,185,90,.07); border:1px solid rgba(232,185,90,.18); border-radius:10px; padding:4px 12px 6px; margin-bottom:6px; }
+  #card { top:74px; right:16px; bottom:16px; width:360px; transform:translateX(calc(100% + 32px)); opacity:0; visibility:hidden; transition:transform .4s var(--ease), opacity .3s, visibility .4s; }
+  #card.show { transform:none; opacity:1; visibility:visible; }
+  #card .crumbs { color:var(--muted); font-size:12.5px; padding-right:36px; line-height:1.5; }
+  #cName { font-size:25px; font-weight:700; margin:8px 0 2px; line-height:1.18; letter-spacing:-.025em; }
+  #cAka { color:var(--muted); font-size:13px; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
+  .chip { display:inline-flex; align-items:center; gap:7px; font-size:12.5px; padding:4px 11px; border-radius:999px; background:rgba(255,255,255,.06); color:var(--soft); }
+  .chip i { width:8px; height:8px; border-radius:50%; }
+  #closeCard { position:absolute; top:16px; right:16px; }
+  .actions { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; padding:6px 14px 14px; }
+  .actions button { border:0; background:none; border-radius:14px; padding:10px 2px 8px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:6px; font-size:12px; color:var(--soft); transition:background .2s, color .2s; }
+  .actions button .icon { width:20px; height:20px; }
+  .actions button:hover { background:rgba(255,255,255,.06); color:var(--accent2); }
+  #cBody { overflow-y:auto; padding:18px 22px 26px; flex:1; }
+  #cBody h4 { margin:22px 0 6px; font-size:11.5px; text-transform:uppercase; letter-spacing:.09em; color:var(--muted); font-weight:600; }
+  #cBody h4:first-child { margin-top:0; }
+  #cBody h5 { margin:14px 0 4px; font-size:14px; font-weight:600; }
+  #cBody p { margin:0 0 10px; color:var(--soft); font-size:14.5px; line-height:1.65; }
+  #cBody ul { margin:0 0 10px; padding-left:18px; color:var(--soft); font-size:14.5px; }
+  #cBody li { margin-bottom:4px; }
+  .facts { padding-bottom:6px; margin-bottom:6px; border-bottom:1px solid var(--line); }
+  .facts p:first-of-type { color:var(--text); }
+  #moreBtn { border:0; background:none; color:var(--accent); cursor:pointer; padding:4px 0; font-weight:600; font-size:14px; }
+  #moreBtn:hover { color:var(--accent2); }
   .muted { color:var(--muted); }
 
-  /* bottom toolbar */
-  #bar { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); display:flex; gap:4px; padding:5px; background:var(--panel); border:1px solid var(--line); border-radius:999px; box-shadow:var(--shadow); z-index:5; }
-  #bar > button, .pop-wrap > button { border:0; background:none; padding:8px 12px; border-radius:999px; cursor:pointer; display:flex; align-items:center; gap:6px; }
-  #bar button:hover, #bar button.on { background:rgba(255,255,255,.08); color:var(--accent2); }
-  #bar button:disabled { opacity:.35; cursor:default; background:none; color:inherit; }
-  .sep { width:1px; background:var(--line); margin:4px 2px; }
+  /* bottom: starter buttons + toolbar */
+  #starters { position:fixed; left:50%; bottom:86px; transform:translateX(-50%); display:flex; gap:8px; z-index:4; transition:opacity .35s, transform .35s var(--ease); flex-wrap:wrap; justify-content:center; width:max-content; max-width:calc(100vw - 32px); }
+  #starters.gone { opacity:0; transform:translate(-50%, 10px); pointer-events:none; }
+  #starters .pbtn { height:38px; font-size:13.5px; padding:0 14px 0 10px; }
+  #starters .pbtn .icon { width:17px; height:17px; color:var(--accent); }
+  #bar { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:6px; padding:6px; border-radius:999px; z-index:6; }
+  #bar .tb { height:42px; border:0; background:none; padding:0 16px; border-radius:999px; cursor:pointer; display:flex; align-items:center; gap:8px; font-weight:500; font-size:14px; color:var(--soft); transition:background .2s, color .2s; }
+  #bar .tb:hover, #bar .tb.on { background:rgba(255,255,255,.08); color:var(--accent2); }
+  #bar .tb:disabled { opacity:.3; cursor:default; background:none; color:inherit; }
+  #bar .tb.sq { width:42px; padding:0; justify-content:center; }
+  #reset { height:42px; border:0; padding:0 20px; white-space:nowrap; border-radius:999px; cursor:pointer; display:flex; align-items:center; gap:8px; font-weight:650; font-size:14.5px;
+    background:linear-gradient(145deg,#f5d68f,#d9a447); color:#1b1408; box-shadow:0 6px 20px rgba(232,185,90,.3); transition:transform .2s var(--ease), box-shadow .2s; }
+  #reset:hover { box-shadow:0 8px 28px rgba(232,185,90,.45); transform:translateY(-1px); }
+  #reset .icon { stroke-width:2.2; }
+  .sep { width:1px; height:24px; background:var(--line); margin:0 2px; }
   .pop-wrap { position:relative; display:flex; }
-  .pop { position:absolute; bottom:calc(100% + 10px); left:50%; transform:translateX(-50%); background:var(--panel2); border:1px solid var(--line); border-radius:14px; padding:10px; box-shadow:var(--shadow); display:none; min-width:220px; }
-  .pop.show { display:block; }
+  .pop { position:absolute; bottom:calc(100% + 14px); left:50%; transform:translate(-50%, 8px); border-radius:20px; padding:18px; min-width:250px; opacity:0; visibility:hidden; transition:opacity .25s, transform .3s var(--ease), visibility .3s; background:var(--glass2); }
+  .pop.show { opacity:1; visibility:visible; transform:translate(-50%, 0); }
+  #toolsPop { width:320px; }
+  .pop h3 { margin:0 0 10px; font-size:11.5px; text-transform:uppercase; letter-spacing:.09em; color:var(--muted); font-weight:600; }
+  .pop h3:not(:first-child) { margin-top:18px; padding-top:16px; border-top:1px solid var(--line); }
   .pop .grid { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
-  .pop .grid button { border:1px solid var(--line); background:rgba(255,255,255,.04); border-radius:9px; padding:7px; cursor:pointer; }
-  .pop .grid button.on { border-color:var(--accent); color:var(--accent2); }
-  .pop .grid button:hover { border-color:var(--accent); }
-  .pop label { display:block; color:var(--muted); font-size:12px; margin:8px 2px 4px; }
+  .pop .grid button { border:1px solid var(--line); background:rgba(255,255,255,.03); border-radius:999px; padding:8px 10px; cursor:pointer; font-size:13px; transition:border-color .2s, color .2s, background .2s; }
+  .pop .grid button.on { border-color:rgba(232,185,90,.6); color:var(--accent2); background:var(--accentBg); }
+  .pop .grid button:hover { border-color:rgba(232,185,90,.5); }
+  .pop label { display:block; color:var(--muted); font-size:12.5px; margin:12px 2px 6px; }
   .pop input[type=range] { width:100%; accent-color:var(--accent); }
-  .pop .hint { color:var(--muted); font-size:11.5px; margin-top:6px; }
+  .pop .hint { color:var(--muted); font-size:12px; margin-top:8px; line-height:1.5; }
 
-  #tip { position:fixed; pointer-events:none; background:rgba(10,10,12,.88); border:1px solid var(--line); padding:4px 10px; border-radius:8px; font-size:12.5px; display:none; z-index:6; white-space:nowrap; }
+  /* labels in the 3D view */
+  #tip { position:fixed; pointer-events:none; background:rgba(14,15,18,.85); border:1px solid var(--line2); padding:5px 12px; border-radius:999px; font-size:13px; font-weight:500; display:none; z-index:7; white-space:nowrap; backdrop-filter:blur(10px); }
   .pin { position:fixed; transform:translate(-50%,-100%); pointer-events:none; z-index:3; display:flex; flex-direction:column; align-items:center; }
-  .pin span { background:rgba(15,15,18,.9); border:1px solid var(--accent); color:var(--accent2); padding:2px 8px; border-radius:6px; font-size:12px; white-space:nowrap; }
-  .pin i { width:1px; height:18px; background:var(--accent); }
-  #loading { position:fixed; inset:0; display:grid; place-items:center; z-index:10; background:var(--bg); color:var(--muted); font-size:15px; transition:opacity .4s; }
-  #loading .bar { width:220px; height:4px; background:rgba(255,255,255,.1); border-radius:4px; margin-top:12px; overflow:hidden; }
-  #loading .bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
-  #help { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; place-items:center; z-index:9; }
-  #help.show { display:grid; }
-  #help .box { background:var(--panel2); border:1px solid var(--line); border-radius:16px; padding:20px 24px; width:min(520px,92vw); box-shadow:var(--shadow); }
-  #help table { width:100%; border-collapse:collapse; margin-top:10px; }
-  #help td { padding:5px 0; border-bottom:1px solid var(--line); }
+  .pin span { background:rgba(14,15,18,.85); border:1px solid rgba(232,185,90,.6); color:var(--accent2); padding:3px 10px; border-radius:999px; font-size:12.5px; font-weight:500; white-space:nowrap; backdrop-filter:blur(10px); }
+  .pin i { width:1px; height:20px; background:linear-gradient(var(--accent), transparent); }
+  #callout { position:fixed; pointer-events:none; z-index:3; display:none; }
+  #callout b { position:absolute; left:-4px; top:-4px; width:8px; height:8px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 4px rgba(232,185,90,.25); }
+  #callout i { position:absolute; left:0; top:0; width:56px; height:1px; background:var(--accent); transform-origin:0 0; transform:rotate(-40deg); }
+  #callout span { position:absolute; left:43px; top:-56px; background:rgba(14,15,18,.85); border:1px solid rgba(232,185,90,.6); color:var(--text); padding:6px 14px; border-radius:999px; font-size:13.5px; font-weight:600; white-space:nowrap; backdrop-filter:blur(10px); animation:fadeIn .35s var(--ease); }
+  #callout.flip i { transform:rotate(-140deg); }
+  #callout.flip span { left:auto; right:43px; }
+  #orient { position:fixed; right:16px; top:76px; width:96px; height:96px; border-radius:50%; z-index:2; pointer-events:none; transition:right .4s var(--ease); border:1px solid var(--line2); box-shadow:inset 0 0 30px rgba(255,255,255,.04); }
+  #orient small { position:absolute; bottom:-18px; left:0; right:0; text-align:center; font-size:11px; color:var(--muted); letter-spacing:.06em; }
+  body.card-open #orient { right:392px; }
+  body.card-open #orient small { display:none; }
+
+  /* loading */
+  #loading { position:fixed; inset:0; display:grid; place-items:center; z-index:20; background:radial-gradient(120% 90% at 50% 40%, #1d1a18, #08090b); transition:opacity .6s; }
+  #loading .in { display:flex; flex-direction:column; align-items:center; gap:16px; }
+  #loading .logo { width:64px; height:64px; border-radius:50%; background:linear-gradient(145deg,#f5d68f,#c9913a); display:grid; place-items:center; box-shadow:0 0 60px rgba(232,185,90,.35); animation:breathe 2s ease-in-out infinite; }
+  #loading .logo svg { width:36px; height:36px; stroke:#1b1408; stroke-width:1.8; fill:none; stroke-linecap:round; stroke-linejoin:round; }
+  @keyframes breathe { 50% { transform:scale(1.06); box-shadow:0 0 80px rgba(232,185,90,.5); } }
+  #loading h1 { margin:0; font-size:22px; font-weight:650; letter-spacing:-.02em; }
+  #loading h1 b { color:var(--accent); font-weight:650; }
+  #loading .bar { width:240px; height:4px; background:rgba(255,255,255,.08); border-radius:4px; overflow:hidden; }
+  #loading .bar i { display:block; height:100%; width:0; background:linear-gradient(90deg,#d9a447,#f5d68f); border-radius:4px; transition:width .35s var(--ease); }
+  #loading p { margin:0; color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
+
+  /* guided tour */
+  #tourDim { position:fixed; inset:0; background:rgba(0,0,0,.35); z-index:15; display:none; }
+  #tour { position:fixed; z-index:16; width:min(320px, calc(100vw - 32px)); border-radius:20px; padding:20px 20px 16px; display:none; background:var(--glass2); animation:fadeIn .35s var(--ease); }
+  #tour h3 { margin:0 0 6px; font-size:17px; font-weight:650; letter-spacing:-.015em; }
+  #tour p { margin:0; color:var(--soft); font-size:14px; line-height:1.55; }
+  #tour .foot { display:flex; align-items:center; gap:8px; margin-top:16px; }
+  #tour .dots { display:flex; gap:5px; flex:1; }
+  #tour .dots i { width:6px; height:6px; border-radius:50%; background:rgba(255,255,255,.2); transition:background .2s, width .2s; }
+  #tour .dots i.on { background:var(--accent); width:16px; border-radius:3px; }
+  #tour button { border:0; border-radius:999px; height:36px; padding:0 16px; cursor:pointer; font-weight:600; font-size:13.5px; }
+  #tourSkip { background:none; color:var(--muted); }
+  #tourNext { background:var(--accent); color:#1b1408; }
+  .tour-hl { position:relative; z-index:17 !important; box-shadow:0 0 0 3px var(--accent), 0 0 30px rgba(232,185,90,.45) !important; border-radius:999px; }
+
+  /* help */
+  #help { position:fixed; inset:0; background:rgba(0,0,0,.5); display:none; place-items:center; z-index:18; }
+  #help.show { display:grid; animation:fadeIn .3s var(--ease); }
+  #help .box { border-radius:24px; padding:28px 30px; width:min(540px,92vw); background:var(--glass2); }
+  #help table { width:100%; border-collapse:collapse; margin-top:14px; font-size:14px; }
+  #help td { padding:9px 0; border-bottom:1px solid var(--line); }
   #help td:last-child { text-align:right; color:var(--muted); }
-  #help p.foot { color:var(--muted); font-size:12px; margin:14px 0 0; }
+  #help p.foot { color:var(--muted); font-size:12.5px; margin:18px 0 0; line-height:1.55; }
   #help a { color:var(--muted); }
-  #toggleLeft { width:auto; padding:0 14px 0 12px; border-radius:999px; gap:8px; display:flex; align-items:center; }
-  #toggleLeft.on { border-color:var(--accent); color:var(--accent2); }
+  #help .hb { display:flex; gap:10px; justify-content:flex-end; margin-top:20px; }
+  #help .hb .btn { flex:none; padding:0 18px; }
+
   @media (max-width: 860px) {
-    #left { width:calc(100vw - 24px); bottom:auto; max-height:55vh; }
-    #toggleLeft .lbl { display:none; }
-    #card { width:calc(100vw - 24px); top:auto; height:50vh; bottom:76px; }
+    #top { top:12px; left:12px; right:12px; gap:8px; }
+    #left { top:66px; left:12px; width:calc(100vw - 24px); bottom:auto; max-height:58vh; }
+    #toggleLeft .lbl, .brand { display:none; }
+    #toggleLeft { width:42px; padding:0; justify-content:center; }
+    #card { left:12px; right:12px; width:auto; top:auto; height:52vh; bottom:80px; transform:translateY(calc(100% + 100px)); }
     #searchWrap { width:auto; flex:1; }
-    .brand { display:none; }
-    #bar { max-width:calc(100vw - 16px); overflow-x:auto; }
+    #bar { bottom:14px; max-width:calc(100vw - 16px); }
     #bar .lbl { display:none; }
+    #bar .tb { padding:0 12px; }
+    #reset { padding:0 14px; }
+    #starters { bottom:76px; }
+    #orient { top:66px; bottom:auto; right:12px; width:64px; height:64px; }
+    #orient small { display:none; }
+    body.card-open #orient { right:12px; }
   }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }
 </style>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6C3.9 8.3 2 12 2 12s3.5 7 10 7c1.8 0 3.4-.5 4.8-1.3"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
   <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></symbol>
@@ -137,131 +231,176 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/></symbol>
   <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 22V12M21 7l-9 5-9-5"/></symbol>
-  <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></symbol>
-  <symbol id="i-xray" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 7v10M8 9h8M8 12h8M9 15h6"/></symbol>
+  <symbol id="i-tools" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
   <symbol id="i-center" viewBox="0 0 24 24"><path d="M3 9V4h5M21 9V4h-5M3 15v5h5M21 15v5h-5"/><circle cx="12" cy="12" r="2"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
   <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
   <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></symbol>
-  <symbol id="i-half" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v16" /><path d="M12 4a8 8 0 0 1 0 16" fill="currentColor" stroke="none" opacity=".35"/></symbol>
+  <symbol id="i-half" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/><path d="M12 4a8 8 0 0 1 0 16" fill="currentColor" stroke="none" opacity=".35"/></symbol>
   <symbol id="i-fade" viewBox="0 0 24 24"><circle cx="9" cy="12" r="5"/><circle cx="16" cy="12" r="5" stroke-dasharray="2 2"/></symbol>
   <symbol id="i-reveal" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"/></symbol>
-  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></symbol>
+  <!-- body system icons -->
+  <symbol id="s-skeletal" viewBox="0 0 24 24"><path d="M7.5 5.5a2 2 0 1 1 2.8-2.8L13.7 6l-1.4 1.4zM16.5 18.5a2 2 0 1 1-2.8 2.8L10.3 18l1.4-1.4zM8 7l9 9"/><path d="M5.5 7.5a2 2 0 1 1 2-2M18.5 16.5a2 2 0 1 1-2 2"/></symbol>
+  <symbol id="s-joints" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v5.5M12 15.5V21M8 4.5l2 4M16 19.5l-2-4"/></symbol>
+  <symbol id="s-muscular" viewBox="0 0 24 24"><path d="M5 19c3-1 5-4 6-8l1-5c.4-1.6 2.6-1.6 3 0 .5 2-.5 4-2 5 2 0 4 1 5 3 1.5 3-1 6-5 6-3 0-5-.5-8-1z"/></symbol>
+  <symbol id="s-nervous" viewBox="0 0 24 24"><path d="M12 5c-2-2-6-1-6 2-2 0-3 2-2 4-1 1-1 3 1 4 0 2 2 3 4 2 1 1 2 1 3 0V5zM12 5c2-2 6-1 6 2 2 0 3 2 2 4 1 1 1 3-1 4 0 2-2 3-4 2-1 1-2 1-3 0"/><path d="M12 17v4"/></symbol>
+  <symbol id="s-cardiovascular" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></symbol>
+  <symbol id="s-lymphatic" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="s-respiratory" viewBox="0 0 24 24"><path d="M12 3v8M12 11l-2.5 2M12 11l2.5 2"/><path d="M9 7c-3 1-5 5-5 9 0 2 1 4 3 4s3-1 3-3V9M15 7c3 1 5 5 5 9 0 2-1 4-3 4s-3-1-3-3V9"/></symbol>
+  <symbol id="s-digestive" viewBox="0 0 24 24"><path d="M10 3v4c0 1.5-1 2.5-2.5 3S4 12 4 15c0 3.5 3 6 7 6 5 0 9-3.5 9-8 0-3-2-5-5-5h-1c-1.5 0-2-1-2-2V3"/></symbol>
+  <symbol id="s-urinary" viewBox="0 0 24 24"><path d="M8 4c-3 0-4 3-4 6s1 5 3 5 2-2 2-3 1-1.5 2-1.5V9C11 6 10 4 8 4zM16 4c3 0 4 3 4 6s-1 5-3 5-2-2-2-3-1-1.5-2-1.5"/><path d="M11 10.5v6l1 2 1-2v-6"/></symbol>
+  <symbol id="s-reproductive" viewBox="0 0 24 24"><circle cx="10" cy="14" r="5"/><path d="M14 10l6-6M15 4h5v5"/></symbol>
+  <symbol id="s-endocrine" viewBox="0 0 24 24"><path d="M12 3s-6 7-6 11a6 6 0 0 0 12 0c0-4-6-11-6-11z"/><path d="M9.5 15a2.5 2.5 0 0 0 2.5 2.5"/></symbol>
+  <symbol id="s-brain" viewBox="0 0 24 24"><path d="M12 5c-2-2-6-1-6 2-2 0-3 2-2 4-1 1-1 3 1 4 0 2 2 3 4 2 1 1 2 1 3 0V5zM12 5c2-2 6-1 6 2 2 0 3 2 2 4 1 1 1 3-1 4 0 2-2 3-4 2-1 1-2 1-3 0"/></symbol>
+  <symbol id="logo" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.2"/><path d="M12 8v7M7 10.5l5 1.5 5-1.5M9 21l3-6 3 6"/></symbol>
 </svg>
 
 <div id="stage"></div>
-<div id="loading"><div><div>Loading the body…</div><div class="bar"><i id="loadBar"></i></div></div></div>
+<div class="bokeh" style="width:260px;height:260px;left:8%;top:14%;background:#6b4a2a"></div>
+<div class="bokeh" style="width:200px;height:200px;right:10%;top:22%;background:#2b3a55"></div>
+<div class="bokeh" style="width:300px;height:300px;right:16%;bottom:6%;background:#4a2a24"></div>
+
+<div id="loading"><div class="in">
+  <div class="logo"><svg><use href="#logo"/></svg></div>
+  <h1>Human <b>Anatomy</b> 3D</h1>
+  <div class="bar"><i id="loadBar"></i></div>
+  <p id="loadTxt">Loading the body… 0%</p>
+</div></div>
 
 <div id="top">
-  <button class="round" id="toggleLeft" aria-label="Body systems" aria-expanded="false" title="Body systems (S)"><svg class="icon"><use href="#i-layers"/></svg><span class="lbl">Systems</span></button>
-  <div class="brand">Human <span>Anatomy</span> 3D</div>
+  <button class="pbtn" id="toggleLeft" aria-label="Body systems" aria-expanded="false" title="Body systems (S)"><svg class="icon"><use href="#i-layers"/></svg><span class="lbl">Systems</span></button>
+  <div class="brand glass"><span class="logo"><svg><use href="#logo"/></svg></span><span>Human <b>Anatomy</b> 3D</span></div>
   <div id="searchWrap">
     <svg class="icon"><use href="#i-search"/></svg>
-    <input id="search" type="search" placeholder="Search any part — e.g. heart, femur, anterior pituitary" aria-label="Search a part" autocomplete="off">
-    <div id="results" role="listbox"></div>
+    <input id="search" type="search" placeholder="Search a body part, e.g. heart or femur" aria-label="Search a body part" autocomplete="off">
+    <div id="results" class="glass" role="listbox"></div>
   </div>
-  <button class="round" id="helpBtn" aria-label="Help and controls"><svg class="icon"><use href="#i-help"/></svg></button>
+  <button class="pbtn iconbtn" id="helpBtn" aria-label="Help" title="Help"><svg class="icon"><use href="#i-help"/></svg></button>
 </div>
 
-<aside class="panel" id="left" aria-label="Body systems">
-  <header>
+<aside class="panel glass" id="left" aria-label="Body systems">
+  <div class="phead">
     <h2>Body systems</h2>
-    <div class="sub">Show, hide or isolate any system or group</div>
-    <div class="seg" role="group" aria-label="Level of detail">
-      <button id="lodGroups" class="on" title="Clicking selects whole groups, e.g. all arteries of the brain">Large groups</button>
-      <button id="lodParts" title="Clicking selects single structures">Every structure</button>
+    <div class="sub">Turn systems on or off, or open one to see its parts.</div>
+    <div class="seglabel">A click selects</div>
+    <div class="seg" role="group" aria-label="What a click selects">
+      <button id="lodGroups" class="on" title="Clicking a vessel or nerve selects its whole group">Whole groups</button>
+      <button id="lodParts" title="Clicking selects one single part">Single parts</button>
     </div>
-  </header>
+  </div>
+  <div class="divider"></div>
   <div id="tree"></div>
-  <footer>
-    <button class="btn" id="showAll">Show all</button>
-    <button class="btn" id="resetAll">Reset view</button>
-  </footer>
+  <div class="divider"></div>
+  <div class="pfoot">
+    <button class="btn" id="showAll">Show everything</button>
+  </div>
 </aside>
 
-<aside class="panel" id="card" aria-live="polite">
+<aside class="panel glass" id="card" aria-live="polite">
   <button class="ib" id="closeCard" aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
-  <header>
+  <div class="phead">
     <div class="crumbs" id="cCrumbs"></div>
     <div id="cName"></div>
-    <div><span class="chip" id="cSys"></span> <span class="chip" id="cSide" hidden></span></div>
-  </header>
-  <div class="actions">
-    <button data-act="isolate"><svg class="icon"><use href="#i-target"/></svg>Isolate<kbd>I</kbd></button>
-    <button data-act="hide"><svg class="icon"><use href="#i-eyeoff"/></svg>Hide<kbd>H</kbd></button>
-    <button data-act="see"><svg class="icon"><use href="#i-half"/></svg>See-through<kbd>T</kbd></button>
-    <button data-act="fade"><svg class="icon"><use href="#i-fade"/></svg>Fade rest<kbd>F</kbd></button>
-    <button data-act="center"><svg class="icon"><use href="#i-center"/></svg>Center<kbd>C</kbd></button>
-    <button data-act="pin"><svg class="icon"><use href="#i-pin"/></svg>Pin<kbd>P</kbd></button>
-    <button data-act="reveal"><svg class="icon"><use href="#i-reveal"/></svg>Reveal all<kbd>R</kbd></button>
-    <button data-act="close"><svg class="icon"><use href="#i-x"/></svg>Deselect<kbd>Esc</kbd></button>
+    <div id="cAka" hidden></div>
+    <div class="chips"><span class="chip" id="cSys"></span><span class="chip" id="cSide" hidden></span></div>
   </div>
+  <div class="actions">
+    <button data-act="isolate" title="Show only this part (I)"><svg class="icon"><use href="#i-target"/></svg>Show only</button>
+    <button data-act="hide" title="Hide this part (H)"><svg class="icon"><use href="#i-eyeoff"/></svg>Hide</button>
+    <button data-act="see" title="Make this part see-through (T)"><svg class="icon"><use href="#i-half"/></svg>See-through</button>
+    <button data-act="fade" title="Fade everything else (F)"><svg class="icon"><use href="#i-fade"/></svg>Fade others</button>
+    <button data-act="center" title="Zoom in on this part (C)"><svg class="icon"><use href="#i-zoom"/></svg>Zoom to</button>
+    <button data-act="pin" title="Pin a name label (P)"><svg class="icon"><use href="#i-pin"/></svg>Pin label</button>
+    <button data-act="reveal" title="Show all hidden parts (R)"><svg class="icon"><use href="#i-reveal"/></svg>Show all</button>
+    <button data-act="close" title="Close (Esc)"><svg class="icon"><use href="#i-x"/></svg>Close</button>
+  </div>
+  <div class="divider"></div>
   <div id="cBody"></div>
 </aside>
 
-<nav id="bar" aria-label="View tools">
+<div id="starters" aria-label="Quick start">
+  <button class="pbtn" data-start="skeleton"><svg class="icon"><use href="#s-skeletal"/></svg>Skeleton</button>
+  <button class="pbtn" data-start="muscles"><svg class="icon"><use href="#s-muscular"/></svg>Muscles</button>
+  <button class="pbtn" data-start="heart"><svg class="icon"><use href="#s-cardiovascular"/></svg>Heart</button>
+  <button class="pbtn" data-start="brain"><svg class="icon"><use href="#s-brain"/></svg>Brain</button>
+  <button class="pbtn" data-start="lungs"><svg class="icon"><use href="#s-respiratory"/></svg>Lungs</button>
+  <button class="pbtn" data-start="digestive"><svg class="icon"><use href="#s-digestive"/></svg>Digestion</button>
+</div>
+
+<nav id="bar" class="glass" aria-label="View tools">
   <div class="pop-wrap">
-    <button id="viewsBtn"><svg class="icon"><use href="#i-cube"/></svg><span class="lbl">Views</span></button>
-    <div class="pop" id="viewsPop"><div class="grid">
-      <button data-view="front">Front</button><button data-view="back">Back</button>
-      <button data-view="right">Right side</button><button data-view="left">Left side</button>
-      <button data-view="top">Top</button><button data-view="bottom">Bottom</button>
-    </div></div>
+    <button class="tb" id="viewsBtn" title="Look from the front, back, sides, top or bottom"><svg class="icon"><use href="#i-cube"/></svg><span class="lbl">Views</span></button>
+    <div class="pop glass" id="viewsPop">
+      <h3>Look from</h3>
+      <div class="grid">
+        <button data-view="front">Front</button><button data-view="back">Back</button>
+        <button data-view="right">Right side</button><button data-view="left">Left side</button>
+        <button data-view="top">Top</button><button data-view="bottom">Bottom</button>
+      </div>
+    </div>
   </div>
   <div class="pop-wrap">
-    <button id="sectionBtn"><svg class="icon"><use href="#i-cut"/></svg><span class="lbl">Section</span></button>
-    <div class="pop" id="sectionPop">
+    <button class="tb" id="toolsBtn" title="Cut, X-ray and pins"><svg class="icon"><use href="#i-tools"/></svg><span class="lbl">More tools</span></button>
+    <div class="pop glass" id="toolsPop">
+      <h3>Cut the body</h3>
       <div class="grid">
-        <button data-plane="none" class="on">None</button><button data-plane="sagittal">Sagittal (L/R)</button>
-        <button data-plane="frontal">Frontal (front/back)</button><button data-plane="transverse">Transverse (top/bottom)</button>
+        <button data-plane="none" class="on">No cut</button><button data-plane="sagittal">Left / right</button>
+        <button data-plane="frontal">Front / back</button><button data-plane="transverse">Top / bottom</button>
       </div>
-      <label for="cutPos">Cut position</label>
+      <label for="cutPos">Where to cut</label>
       <input type="range" id="cutPos" min="0" max="100" value="50">
-      <div class="grid" style="margin-top:6px"><button id="cutFlip">Flip side</button><button id="cutReset">Middle</button></div>
-    </div>
-  </div>
-  <div class="pop-wrap">
-    <button id="xrayBtn"><svg class="icon"><use href="#i-xray"/></svg><span class="lbl">X-ray</span></button>
-    <div class="pop" id="xrayPop">
+      <div class="grid" style="margin-top:8px"><button id="cutFlip">Flip side</button><button id="cutReset">Middle</button></div>
+      <h3>See inside</h3>
       <div class="grid">
-        <button data-xray="normal" class="on">Normal</button><button data-xray="xray">X-ray</button>
-        <button data-xray="vessels">Vessels</button><button data-xray="nerves">Nerves</button>
+        <button data-xray="normal" class="on">Normal</button><button data-xray="xray">X-ray (bones)</button>
+        <button data-xray="vessels">Blood vessels</button><button data-xray="nerves">Nerves</button>
       </div>
-      <label for="ghost">Hidden parts outline</label>
+      <label for="ghost">Outline of hidden parts</label>
       <input type="range" id="ghost" min="0" max="30" value="10">
-      <div class="hint">Hidden parts stay as a faint outline so you keep your bearings. Slide to 0 to remove them fully.</div>
+      <h3>Labels</h3>
+      <div class="grid"><button id="clearPins">Remove all pins</button><button id="spinBtn">Auto-spin</button></div>
     </div>
   </div>
   <div class="sep"></div>
-  <button id="recenter" title="Recenter (double-click empty space)"><svg class="icon"><use href="#i-center"/></svg><span class="lbl">Recenter</span></button>
-  <button id="clearPins" title="Remove all pins"><svg class="icon"><use href="#i-pin"/></svg><span class="lbl">Clear pins</span></button>
+  <button id="reset" title="Back to the start (double-click empty space)"><svg class="icon"><use href="#i-reveal"/></svg>Reset view</button>
   <div class="sep"></div>
-  <button id="undo" title="Undo (Ctrl/Cmd+Z)" disabled><svg class="icon"><use href="#i-undo"/></svg></button>
-  <button id="redo" title="Redo (Ctrl/Cmd+Shift+Z)" disabled><svg class="icon"><use href="#i-redo"/></svg></button>
+  <button class="tb sq" id="undo" title="Undo (Ctrl/Cmd+Z)" aria-label="Undo" disabled><svg class="icon"><use href="#i-undo"/></svg></button>
+  <button class="tb sq" id="redo" title="Redo (Ctrl/Cmd+Shift+Z)" aria-label="Redo" disabled><svg class="icon"><use href="#i-redo"/></svg></button>
 </nav>
 
+<div id="orient" aria-hidden="true"><small>FRONT ↑</small></div>
 <div id="tip"></div>
 <div id="pins"></div>
+<div id="callout"><b></b><i></i><span></span></div>
+
+<div id="tourDim"></div>
+<div id="tour" class="glass" role="dialog" aria-live="polite">
+  <h3 id="tourTitle"></h3>
+  <p id="tourText"></p>
+  <div class="foot"><div class="dots" id="tourDots"></div><button id="tourSkip">Skip</button><button id="tourNext">Next</button></div>
+</div>
 
 <div id="help" role="dialog" aria-modal="true" aria-label="Help">
-  <div class="box">
+  <div class="box glass">
     <h2>How to use</h2>
     <table>
-      <tr><td>Rotate around the body</td><td>Left-drag</td></tr>
-      <tr><td>Pan</td><td>Right-drag</td></tr>
-      <tr><td>Zoom</td><td>Scroll / pinch</td></tr>
-      <tr><td>Name of a part</td><td>Hover</td></tr>
-      <tr><td>Select a part and read about it</td><td>Click</td></tr>
-      <tr><td>Drop a name pin</td><td>Double-click a part</td></tr>
-      <tr><td>Back to the full view</td><td>Double-click empty space</td></tr>
-      <tr><td>Isolate / Hide / See-through / Fade rest</td><td>I / H / T / F</td></tr>
-      <tr><td>Center / Pin / Reveal all / Deselect</td><td>C / P / R / Esc</td></tr>
-      <tr><td>Open / close the systems panel</td><td>S</td></tr>
+      <tr><td>Turn the body</td><td>Drag</td></tr>
+      <tr><td>Zoom</td><td>Scroll or pinch</td></tr>
+      <tr><td>Move sideways</td><td>Right-drag or two fingers</td></tr>
+      <tr><td>See a part's name</td><td>Point at it</td></tr>
+      <tr><td>Learn about a part</td><td>Click it</td></tr>
+      <tr><td>Pin a name label</td><td>Double-click a part</td></tr>
+      <tr><td>Back to the start</td><td>Reset view, or double-click empty space</td></tr>
+      <tr><td>Show only / Hide / See-through / Fade others</td><td>I / H / T / F</td></tr>
+      <tr><td>Zoom to / Pin / Show all / Close</td><td>C / P / R / Esc</td></tr>
+      <tr><td>Open or close Body systems</td><td>S</td></tr>
       <tr><td>Undo / Redo</td><td>Ctrl/Cmd+Z / +Shift</td></tr>
     </table>
     <p class="foot">3D models and descriptions: <a href="https://www.z-anatomy.com/" target="_blank" rel="noopener">Z-Anatomy</a> (CC BY-SA 4.0; descriptions partly from Wikipedia, CC BY-SA). Simplified for the web. For study, not medical advice.</p>
-    <div style="text-align:right;margin-top:14px"><button class="btn" id="helpClose" style="flex:none">Got it</button></div>
+    <div class="hb"><button class="btn" id="tourAgain"><svg class="icon" style="vertical-align:-4px;margin-right:4px"><use href="#i-play"/></svg>Take the tour</button><button class="btn" id="helpClose">Got it</button></div>
   </div>
 </div>
 

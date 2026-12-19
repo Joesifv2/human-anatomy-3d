@@ -4,19 +4,20 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-// key, label, swatch colour (also used for the panel dot)
+// key, label, colour (panel badge + model tint)
 const SYSTEMS = [
   ['skeletal', 'Skeleton', 0xe9dfc8], ['joints', 'Joints & ligaments', 0xcfc9b8],
-  ['muscular', 'Muscles', 0xa8392f], ['nervous', 'Nervous system', 0xf0d264],
-  ['cardiovascular', 'Circulatory', 0xc8202c], ['lymphatic', 'Immune / lymphatic', 0x7fbf6e],
-  ['respiratory', 'Respiratory', 0xe7a1a5], ['digestive', 'Digestive', 0xd98c74],
-  ['urinary', 'Urinary', 0xc9a227], ['reproductive', 'Reproductive (male)', 0xd99a9a],
-  ['endocrine', 'Endocrine', 0x9a6fd8],
+  ['muscular', 'Muscles', 0xc0483c], ['nervous', 'Nervous system', 0xf0d264],
+  ['cardiovascular', 'Heart & blood vessels', 0xd8343f], ['lymphatic', 'Immune system', 0x7fbf6e],
+  ['respiratory', 'Breathing', 0xe7a1a5], ['digestive', 'Digestion', 0xe0937a],
+  ['urinary', 'Kidneys & bladder', 0xd9b23a], ['reproductive', 'Reproductive (male)', 0xd99a9a],
+  ['endocrine', 'Hormone glands', 0xa98ae0],
 ];
 const SYS = Object.fromEntries(SYSTEMS.map(([k, l, c]) => [k, { label: l, color: c }]));
-const BLOCK_SYSTEMS = new Set(['cardiovascular', 'nervous', 'lymphatic']); // "Large groups" applies to these
+const BLOCK_SYSTEMS = new Set(['cardiovascular', 'nervous', 'lymphatic']); // "Whole groups" applies to these
 const $ = id => document.getElementById(id);
 const hex = c => '#' + c.toString(16).padStart(6, '0');
+const rgba = (c, a) => `rgba(${c >> 16 & 255},${c >> 8 & 255},${c & 255},${a})`;
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 // Realistic colour per structure, from its system, name and group path.
@@ -48,26 +49,53 @@ function colorFor(sys, name, path) {
   return 0xcccccc;
 }
 
+// Shader touch-ups shared by every part: a soft cool rim light on edges, and fine fibre streaks on muscle.
+function surface(sh) {
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObjPos;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObjPos = position;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vObjPos;')
+    .replace('#include <color_fragment>', `#include <color_fragment>
+#ifdef FIBRE
+  float fq = vObjPos.y * 1300.0 + sin(vObjPos.x * 420.0 + vObjPos.z * 310.0) * 2.5;
+  float faa = clamp(1.6 - fwidth(fq) * 0.6, 0.0, 1.0); // fade out where streaks would shimmer
+  diffuseColor.rgb *= 1.0 - faa * 0.11 * (0.5 + 0.5 * sin(fq));
+#endif`)
+    .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  totalEmissiveRadiance += vec3(0.42, 0.52, 0.68) * pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 3.0) * 0.22;`);
+}
+function makeMaterial(sys, color) {
+  let m;
+  if (sys === 'skeletal' || sys === 'joints') m = new THREE.MeshStandardMaterial({ color, roughness: 0.82 }); // matte bone
+  else if (sys === 'muscular') m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.5, clearcoat: 0.12, clearcoatRoughness: 0.6 });
+  else m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.42, clearcoat: sys === 'nervous' ? 0.3 : 0.55, clearcoatRoughness: 0.28 }); // wet organs
+  if (sys === 'muscular' && color === 0xa8392f) m.defines = { FIBRE: '' };
+  m.onBeforeCompile = surface;
+  return m;
+}
+
 // ---------- scene ----------
 const stage = $('stage');
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 stage.appendChild(renderer.domElement);
 // front-to-back for see-through parts so stacked ghosts don't add up to solid white
 renderer.setTransparentSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || a.z - b.z || a.id - b.id);
 const scene = new THREE.Scene();
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.55;
+scene.environmentIntensity = 0.5;
 const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 50);
 scene.add(camera);
-const key = new THREE.DirectionalLight(0xfff1dd, 2.4); key.position.set(1.5, 2, 3); camera.add(key);
-const rim = new THREE.DirectionalLight(0x9fb8ff, 1.2); rim.position.set(-3, 1, -3); scene.add(rim);
-scene.add(new THREE.HemisphereLight(0xfff4e6, 0x20160f, 0.6));
+const key = new THREE.DirectionalLight(0xfff1dd, 2.5); key.position.set(1.5, 2.2, 3); camera.add(key);
+const rim = new THREE.DirectionalLight(0x9fb8ff, 1.3); rim.position.set(-3, 1, -3); scene.add(rim);
+scene.add(new THREE.HemisphereLight(0xfff4e6, 0x20160f, 0.55));
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true; controls.dampingFactor = 0.09;
-function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+controls.enableDamping = true; controls.dampingFactor = 0.08; controls.autoRotateSpeed = 0.6;
+let dirty = true; const redraw = () => { dirty = true; };
+controls.addEventListener('change', redraw);
+function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); redraw(); }
 addEventListener('resize', resize); resize();
 
 // ---------- load ----------
@@ -81,14 +109,18 @@ await Promise.all(SYSTEMS.map(([sys]) => loader.loadAsync(`models/${sys}.glb`).t
     const a = gltf.parser.associations.get(o), node = a && a.nodes !== undefined ? json.nodes[a.nodes] : {};
     const raw = node.name || o.name, m = raw.match(/^(.*)\.(l|r)$/);
     const name = m ? m[1] : raw, side = m ? (m[2] === 'l' ? 'Left' : 'Right') : '';
-    let path = ((node.extras && node.extras.zpath) || '').split(' > ').filter(Boolean);
+    const path = ((node.extras && node.extras.zpath) || '').split(' > ').filter(Boolean);
     const color = colorFor(sys, name, path.join(' '));
-    o.material = new THREE.MeshStandardMaterial({ color, roughness: sys === 'muscular' ? 0.48 : 0.6, metalness: 0 });
+    o.material = makeMaterial(sys, color);
+    o.castShadow = o.receiveShadow = true;
     o.userData.i = parts.length;
     parts.push({ mesh: o, name, side, sys, path, color });
   });
   scene.add(gltf.scene);
-}).catch(e => console.error('Failed to load', sys, e)).finally(() => { $('loadBar').style.width = (++loaded / SYSTEMS.length * 100) + '%'; })));
+}).catch(e => console.error('Failed to load', sys, e)).finally(() => {
+  const pct = Math.round(++loaded / SYSTEMS.length * 100);
+  $('loadBar').style.width = pct + '%'; $('loadTxt').textContent = `Loading the body… ${pct}%`;
+})));
 
 // single-system files (e.g. "Digestive system > Stomach") drop the redundant first level
 for (const [sys] of SYSTEMS) {
@@ -99,14 +131,23 @@ for (const [sys] of SYSTEMS) {
 parts.forEach(p => { if (p.sys === 'skeletal' && /^(Nasal|Laryngeal) cartilages$/.test(p.path[0])) { p.sys = 'respiratory'; p.path.unshift(p.path[0][0] === 'N' ? 'Nose' : 'Larynx'); } });
 parts.forEach(p => p.group = p.path.join(' > '));
 
-// frame + pedestal
+// frame, pedestal, soft contact shadow, shadow-casting key light
 const world = new THREE.Box3(); parts.forEach(p => world.expandByObject(p.mesh));
 const center = world.getCenter(new THREE.Vector3()), size = world.getSize(new THREE.Vector3());
 const H = size.y;
-const ped = new THREE.Mesh(new THREE.CylinderGeometry(H * 0.2, H * 0.21, H * 0.02, 64), new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: 0.5, metalness: 0.4 }));
-ped.position.set(center.x, world.min.y - H * 0.012, center.z); scene.add(ped);
-const ring = new THREE.Mesh(new THREE.TorusGeometry(H * 0.205, H * 0.003, 8, 96), new THREE.MeshStandardMaterial({ color: 0xc89a4a, roughness: 0.3, metalness: 0.9 }));
+const ped = new THREE.Mesh(new THREE.CylinderGeometry(H * 0.2, H * 0.21, H * 0.02, 96), new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: 0.45, metalness: 0.4 }));
+ped.position.set(center.x, world.min.y - H * 0.012, center.z); ped.receiveShadow = true; scene.add(ped);
+const ring = new THREE.Mesh(new THREE.TorusGeometry(H * 0.205, H * 0.003, 8, 128), new THREE.MeshStandardMaterial({ color: 0xc89a4a, roughness: 0.3, metalness: 0.9 }));
 ring.rotation.x = Math.PI / 2; ring.position.set(center.x, world.min.y - H * 0.002, center.z); scene.add(ring);
+{ const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, 'rgba(0,0,0,.75)'); gr.addColorStop(.45, 'rgba(0,0,0,.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  const blob = new THREE.Mesh(new THREE.PlaneGeometry(H * 0.36, H * 0.26), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
+  blob.rotation.x = -Math.PI / 2; blob.position.set(center.x, world.min.y - H * 0.0015, center.z); scene.add(blob); }
+key.castShadow = true;
+Object.assign(key.shadow.camera, { left: -H * 0.62, right: H * 0.62, top: H * 0.62, bottom: -H * 0.62, near: H * 0.2, far: H * 8 });
+key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0004; key.shadow.normalBias = H * 0.0018; key.shadow.radius = 4;
+key.target.position.copy(center); scene.add(key.target);
 camera.near = H / 500; camera.far = H * 30; camera.updateProjectionMatrix();
 
 // ---------- state ----------
@@ -127,10 +168,10 @@ function look(p, opacity, color, emissive = 0) {
   m.depthWrite = true; // with front-to-back sort, only the nearest ghost layer draws
   m.emissive.copy(HL).multiplyScalar(emissive);
   p.mesh.visible = opacity > 0.001; p.mesh.renderOrder = opacity < 0.99 ? 2 : 0;
+  p.mesh.castShadow = opacity >= 0.99;
 }
-const selSet = () => new Set(sel);
 function apply() {
-  const S = selSet(), base = new THREE.Color();
+  const S = new Set(sel), base = new THREE.Color();
   parts.forEach((p, i) => {
     base.setHex(p.color);
     let op = 1, col = base, pick = true;
@@ -140,20 +181,21 @@ function apply() {
     else if (!focus) { op = 0.12; col = GHOST; pick = false; }
     else if (st[i] === 2) { op = 0.28; pick = false; }
     if (xray === 'xray' && focus && op === 1) col = WHITE;
-    look(p, op, col, S.has(i) ? 0.35 : 0);
+    look(p, op, col, S.has(i) ? 0.16 : 0);
     p.mesh.userData.pick = pick && op > 0.2 || (fadeRest && st[i] !== 1 && op > 0.2);
   });
-  refreshTree(); updUndo();
+  hovered = null; outline.removeFromParent();
+  refreshTree(); updUndo(); redraw();
 }
 
-// ---------- tree panel ----------
-const treeRows = []; // {el, idx:[]}
+// ---------- systems panel ----------
+const treeRows = [];
 function buildTree() {
   const tree = $('tree'); tree.innerHTML = '';
   for (const [sys, label, color] of SYSTEMS) {
     const idx = parts.map((p, i) => p.sys === sys ? i : -1).filter(i => i >= 0);
     if (!idx.length) continue;
-    const node = makeNode(label, idx, color, true, sys);
+    const node = makeNode(label, idx, color, sys);
     const groups = groupBy(idx, i => parts[i].path[0]);
     for (const [g1, idx1] of groups) {
       const n1 = makeNode(g1, idx1, color);
@@ -168,20 +210,21 @@ function buildTree() {
 // "Muscular system of upper limb" -> "Upper limb", "Abdominal part of muscular system" -> "Abdominal"
 const short = s => { const t = s.replace(/^(muscular system|muscles|bones|joints|nerves|arteries|veins) of (the )?/i, '').replace(/ part of muscular system$/i, ''); return t[0].toUpperCase() + t.slice(1); };
 function groupBy(idx, f) { const m = new Map(); idx.forEach(i => { const k = f(i); if (k) (m.get(k) || m.set(k, []).get(k)).push(i); }); return m; }
-function makeNode(label, idx, color, isSys, sys) {
-  const wrap = document.createElement('div'), shown = isSys ? label : short(label);
-  wrap.innerHTML = `<div class="row${isSys ? ' sys' : ''}">
-    <button class="ib chevb" aria-label="Expand ${esc(label)}"><svg class="icon chev"><use href="#i-chev"/></svg></button>
-    <span class="dot" style="background:${hex(color)}"></span>
-    <span class="name" title="${esc(label)}">${esc(shown)}</span><span class="count">${idx.length}</span>
-    <button class="ib eye" aria-label="Show or hide ${esc(label)}"><svg class="icon"><use href="#i-eye"/></svg></button>
+function makeNode(label, idx, color, sys) {
+  const wrap = document.createElement('div'), shown = sys ? label : short(label);
+  const badge = sys ? `<span class="badge" style="background:${rgba(color, .16)};color:${hex(color)}"><svg class="icon"><use href="#s-${sys}"/></svg></span>`
+    : `<span class="badge" style="background:${hex(color)};box-shadow:0 0 0 3px ${rgba(color, .18)}"></span>`;
+  wrap.innerHTML = `<div class="row${sys ? ' sys' : ''}">
+    <button class="ib chevb" aria-label="Open ${esc(label)}"><svg class="icon chev"><use href="#i-chev"/></svg></button>
+    ${badge}<span class="name" title="${esc(label)}">${esc(shown)}</span>
+    <button class="ib eye" aria-label="Show or hide ${esc(label)}" title="Show or hide"><svg class="icon"><use href="#i-eye"/></svg></button>
     <button class="ib solo" aria-label="Show only ${esc(label)}" title="Show only this"><svg class="icon"><use href="#i-target"/></svg></button>
   </div><div class="kids"></div>`;
   const row = wrap.firstElementChild;
   row.querySelector('.chevb').onclick = () => wrap.classList.toggle('open');
   row.querySelector('.eye').onclick = () => { commit(); const anyShown = idx.some(i => st[i] !== 1); idx.forEach(i => st[i] = anyShown ? 1 : 0); apply(); };
-  row.querySelector('.solo').onclick = () => { commit(); st.fill(1); idx.forEach(i => st[i] = 0); fadeRest = false; apply(); frame(idx); };
-  row.querySelector('.name').onclick = () => isSys ? wrap.classList.toggle('open') : select(idx, label, true);
+  row.querySelector('.solo').onclick = () => soloIdx(idx);
+  row.querySelector('.name').onclick = () => sys ? wrap.classList.toggle('open') : select(idx, label, true);
   treeRows.push({ row, idx });
   return wrap;
 }
@@ -193,14 +236,29 @@ function refreshTree() {
   }
 }
 buildTree();
+function soloIdx(idx) { commit(); st.fill(1); idx.forEach(i => st[i] = 0); fadeRest = false; apply(); frame(idx); }
 $('lodGroups').onclick = () => { lod = 'groups'; $('lodGroups').classList.add('on'); $('lodParts').classList.remove('on'); };
 $('lodParts').onclick = () => { lod = 'parts'; $('lodParts').classList.add('on'); $('lodGroups').classList.remove('on'); };
 $('showAll').onclick = () => { commit(); st.fill(0); fadeRest = false; apply(); };
-$('resetAll').onclick = () => { commit(); st.fill(0); fadeRest = false; setXray('normal'); setPlane('none'); deselect(); apply(); frame(); };
-function toggleLeft() { const on = $('left').classList.toggle('show'); $('toggleLeft').classList.toggle('on', on); $('toggleLeft').setAttribute('aria-expanded', on); }
-$('toggleLeft').onclick = toggleLeft;
+function resetAll() { commit(); st.fill(0); fadeRest = false; setXray('normal'); setPlane('none'); deselect(); apply(); frame(); }
+$('reset').onclick = resetAll;
+function toggleLeft(force) { const on = $('left').classList.toggle('show', force); $('toggleLeft').classList.toggle('on', on); $('toggleLeft').setAttribute('aria-expanded', on); }
+$('toggleLeft').onclick = () => toggleLeft();
 
-// ---------- picking ----------
+// ---------- quick-start buttons ----------
+const idxWhere = f => parts.map((p, i) => f(p) ? i : -1).filter(i => i >= 0);
+const STARTS = {
+  skeleton: () => soloIdx(idxWhere(p => p.sys === 'skeletal')),
+  muscles: () => soloIdx(idxWhere(p => p.sys === 'muscular')),
+  digestive: () => soloIdx(idxWhere(p => p.sys === 'digestive')),
+  heart: () => soloGroup(idxWhere(p => p.sys === 'cardiovascular' && p.path.includes('Heart')), 'Heart'),
+  brain: () => soloGroup(idxWhere(p => p.path.includes('Brain')), 'Brain'),
+  lungs: () => soloGroup(idxWhere(p => p.path.includes('Lungs')), 'Lungs'),
+};
+function soloGroup(idx, name) { soloIdx(idx); select(idx, name); }
+document.querySelectorAll('[data-start]').forEach(b => b.onclick = () => { deselect(); STARTS[b.dataset.start](); });
+
+// ---------- picking + hover outline ----------
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), tip = $('tip');
 function pickAt(e) {
   ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
@@ -210,18 +268,43 @@ function pickAt(e) {
   const hit = hits.find(h => !renderer.clippingPlanes.length || renderer.clippingPlanes[0].distanceToPoint(h.point) >= 0);
   return hit ? parts[hit.object.userData.i] : null;
 }
+// thin glowing outline: the hovered mesh's back faces pushed out along their normals
+const outline = new THREE.Mesh(undefined, new THREE.ShaderMaterial({
+  uniforms: { w: { value: H * 0.0022 } }, side: THREE.BackSide, transparent: true, depthWrite: false, clipping: true,
+  vertexShader: `uniform float w;
+    #include <clipping_planes_pars_vertex>
+    void main() { vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); mvPosition.xyz += normalize(normalMatrix * normal) * w;
+      gl_Position = projectionMatrix * mvPosition;
+      #include <clipping_planes_vertex>
+    }`,
+  fragmentShader: `#include <clipping_planes_pars_fragment>
+    void main() {
+      #include <clipping_planes_fragment>
+      gl_FragColor = vec4(0.96, 0.78, 0.4, 0.95); }`,
+}));
+outline.renderOrder = 3;
+let hovered = null;
+function setHover(p) {
+  if (p === hovered) return;
+  if (hovered) hovered.mesh.material.emissive.copy(HL).multiplyScalar(sel.includes(hovered.mesh.userData.i) ? 0.16 : 0);
+  hovered = p;
+  if (!p) { outline.removeFromParent(); redraw(); return; }
+  if (!sel.includes(p.mesh.userData.i)) p.mesh.material.emissive.copy(HL).multiplyScalar(0.12); // soft glow, visible even where the outline is hidden
+  outline.geometry = p.mesh.geometry; p.mesh.add(outline); redraw();
+}
 const groupMode = p => lod === 'groups' && BLOCK_SYSTEMS.has(p.sys) && p.path.length;
 const groupLabel = p => p.path[p.path.length - 1];
-const label = p => groupMode(p) ? groupLabel(p) : p.name + (p.side ? ` (${p.side.toLowerCase()})` : '');
+const label = p => groupMode(p) ? groupLabel(p) : (COMMON[p.name.toLowerCase()] || p.name) + (p.side ? ` (${p.side.toLowerCase()})` : '');
 renderer.domElement.addEventListener('pointermove', e => {
   if (e.buttons) { tip.style.display = 'none'; return; }
   const p = pickAt(e);
   renderer.domElement.style.cursor = p ? 'pointer' : 'grab';
+  setHover(p);
   if (!p) { tip.style.display = 'none'; return; }
   tip.textContent = label(p); tip.style.display = 'block';
-  tip.style.left = e.clientX + 14 + 'px'; tip.style.top = e.clientY + 12 + 'px';
+  tip.style.left = e.clientX + 16 + 'px'; tip.style.top = e.clientY + 14 + 'px';
 });
-renderer.domElement.addEventListener('pointerleave', () => tip.style.display = 'none');
+renderer.domElement.addEventListener('pointerleave', () => { tip.style.display = 'none'; setHover(null); });
 let down = null, clickTimer = null;
 renderer.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
 renderer.domElement.addEventListener('pointerup', e => {
@@ -237,18 +320,21 @@ renderer.domElement.addEventListener('dblclick', e => {
 });
 function selectPart(p) {
   fadeRest = true;
-  if (groupMode(p)) select(parts.map((q, i) => q.sys === p.sys && q.group === p.group ? i : -1).filter(i => i >= 0), groupLabel(p));
+  if (groupMode(p)) select(idxWhere(q => q.sys === p.sys && q.group === p.group), groupLabel(p));
   else select([p.mesh.userData.i]);
 }
 
 // ---------- selection + card ----------
+// everyday names, e.g. Adenohypophysis -> Anterior pituitary (from the first words of the notes)
+const COMMON = {};
+for (const [k, d] of Object.entries(DETAILS)) { const c = (d.fn.match(/^([A-Z][a-z]+(?: [a-z]+)?)\./) || [])[1]; if (c && c.toLowerCase() !== k) COMMON[k] = c; }
 let selLabel = '';
 function select(idx, groupName, fromTree) {
   sel = idx; selLabel = groupName || '';
-  if (fromTree) { idx.forEach(i => { if (st[i] === 1) st[i] = 0; }); }
+  if (fromTree) idx.forEach(i => { if (st[i] === 1) st[i] = 0; });
   apply(); showCard();
 }
-function deselect() { sel = []; fadeRest = false; $('card').classList.remove('show'); apply(); }
+function deselect() { sel = []; fadeRest = false; $('card').classList.remove('show'); document.body.classList.remove('card-open'); $('starters').classList.remove('gone'); apply(); }
 $('closeCard').onclick = deselect;
 
 let DESCR = null, descrLoading = null;
@@ -257,15 +343,16 @@ function loadDescr() { return descrLoading ||= fetch('descriptions.json').then(r
 function showCard() {
   if (!sel.length) return;
   const p = parts[sel[0]], single = sel.length === 1 && !selLabel;
-  const title = single ? p.name : selLabel;
-  const crumbs = [SYS[p.sys].label, ...(single ? p.path : p.path.slice(0, p.path.indexOf(selLabel) + 1 || p.path.length).filter(x => x !== selLabel))];
+  const title = single ? p.name : selLabel, common = COMMON[title.toLowerCase()];
+  const crumbs = [SYS[p.sys].label, ...(single ? p.path : p.path.slice(0, p.path.indexOf(selLabel) + 1 || p.path.length).filter(x => x !== selLabel)).map(short)];
   $('cCrumbs').textContent = crumbs.join('  ›  ');
-  $('cName').textContent = title;
-  $('cSys').innerHTML = `<span class="dot" style="width:9px;height:9px;border-radius:3px;background:${hex(SYS[p.sys].color)}"></span>${esc(SYS[p.sys].label)}`;
+  $('cName').textContent = common || title;
+  $('cAka').hidden = !common; $('cAka').textContent = common ? `Anatomical name: ${title}` : '';
+  $('cSys').innerHTML = `<i style="background:${hex(SYS[p.sys].color)}"></i>${esc(SYS[p.sys].label)}`;
   const side = single && p.side;
   $('cSide').hidden = !side; $('cSide').textContent = side ? p.side + ' side' : '';
-  if (!single) { $('cSide').hidden = false; $('cSide').textContent = sel.length + ' structures'; }
-  $('card').classList.add('show');
+  if (!single) { $('cSide').hidden = false; $('cSide').textContent = sel.length + ' parts'; }
+  $('card').classList.add('show'); document.body.classList.add('card-open'); $('starters').classList.add('gone');
   renderBody(title);
 }
 function renderBody(title) {
@@ -274,9 +361,9 @@ function renderBody(title) {
   let h = factsHtml(title);
   const p = parts[sel[0]], keys = [title, ...p.path.slice().reverse()].map(k => k.toLowerCase());
   const dk = DESCR && keys.find(k => DESCR[k]), d = dk && DESCR[dk];
-  if (d && dk !== title.toLowerCase()) h += `<p class="muted">From: ${esc(p.path.find(x => x.toLowerCase() === dk))}</p>`;
+  if (d && dk !== title.toLowerCase()) h += `<p class="muted">About the ${esc(short(p.path.find(x => x.toLowerCase() === dk)).toLowerCase())}:</p>`;
   if (d) h += descrHtml(d);
-  else if (!DESCR) { h += '<p class="muted">Loading description…</p>'; loadDescr().then(() => { if ($('cName').textContent === title) renderBody(title); }); }
+  else if (!DESCR) { h += '<p class="muted">Loading description…</p>'; loadDescr().then(() => { if (sel.length) renderBody(title); }); }
   else if (!h) h = '<p class="muted">No description for this part yet.</p>';
   body.innerHTML = h; body.scrollTop = 0;
   const more = $('moreBtn');
@@ -292,17 +379,18 @@ function findDetails(name) {
 function factsHtml(name) {
   const d = findDetails(name); if (!d) return '';
   let h = '<div class="facts">';
-  if (d.partOf) h += `<h4>Part of the ${esc(d.partOf)}</h4>`;
-  h += `<h4>${d.origin ? 'Action' : 'Function'}</h4><p>${esc(d.fn)}</p>`;
-  for (const [f, t] of [['origin', 'Origin'], ['insertion', 'Insertion'], ['nerve', 'Nerve supply']]) if (d[f]) h += `<h4>${t}</h4><p>${esc(d[f])}</p>`;
-  if (d.hormones) h += `<h4>Hormones secreted</h4><ul>${d.hormones.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
-  if (d.notes) h += `<h4>Notes</h4><p>${esc(d.notes)}</p>`;
+  if (d.partOf) h += `<p class="muted">Part of the ${esc(d.partOf)}</p>`;
+  h += `<h4>What it does</h4><p>${esc(d.fn)}</p>`;
+  for (const [f, t] of [['origin', 'Starts at (origin)'], ['insertion', 'Attaches to (insertion)'], ['nerve', 'Controlled by (nerve)']]) if (d[f]) h += `<h4>${t}</h4><p>${esc(d[f])}</p>`;
+  if (d.hormones) h += `<h4>Hormones it releases</h4><ul>${d.hormones.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+  if (d.notes) h += `<h4>Good to know</h4><p>${esc(d.notes)}</p>`;
   return h + '</div>';
 }
 function descrHtml(t) {
   let h = '<h4>Description</h4>', n = 0, folded = false;
   for (const line of t.split('\n')) {
-    const s = line.trim(); if (!s) continue;
+    const s = line.trim();
+    if (!s || /^!.*!$/.test(s) || /^[A-Z0-9 ,()'’\-]{3,}$/.test(s)) continue; // skip editor warnings and leftover all-caps titles
     let m;
     if ((m = s.match(/^===+\s*(.+?)\s*===+$/))) h += `<h5>${esc(m[1])}</h5>`;
     else if ((m = s.match(/^==\s*(.+?)\s*==$/))) h += `<h4>${esc(m[1])}</h4>`;
@@ -315,7 +403,7 @@ function descrHtml(t) {
 // ---------- actions ----------
 const ACTIONS = {
   isolate() { if (!sel.length) return; commit(); st.fill(1); sel.forEach(i => st[i] = 0); fadeRest = false; apply(); frame(sel); },
-  hide() { if (!sel.length) return; commit(); sel.forEach(i => st[i] = 1); const keep = sel; deselect(); sel = []; void keep; },
+  hide() { if (!sel.length) return; commit(); sel.forEach(i => st[i] = 1); deselect(); },
   see() { if (!sel.length) return; commit(); const on = sel.some(i => st[i] !== 2); sel.forEach(i => st[i] = on ? 2 : 0); apply(); },
   fade() { if (!sel.length) return; commit(); fadeRest = !fadeRest; apply(); },
   center() { if (sel.length) frame(sel, true); },
@@ -340,87 +428,118 @@ function flyTo(target, pos) { anim = { t: 0, ft: controls.target.clone(), fp: ca
 function frame(idx, keepDir) {
   const b = new THREE.Box3();
   (idx && idx.length ? idx : parts.map((p, i) => i).filter(i => st[i] !== 1)).forEach(i => b.expandByObject(parts[i].mesh));
-  if (b.isEmpty()) world.clone().copy(world);
-  const c = b.isEmpty() ? center : b.getCenter(new THREE.Vector3());
+  const c = (b.isEmpty() ? center : b.getCenter(new THREE.Vector3())).clone();
+  if (!(idx && idx.length)) c.y -= H * 0.03; // full body: sit it a little higher, clear of the bottom buttons
   const r = Math.max((b.isEmpty() ? size : b.getSize(new THREE.Vector3())).length() / 2, H * 0.03);
   const dir = keepDir ? camera.position.clone().sub(controls.target).normalize() : new THREE.Vector3(0, 0.05, 1).normalize();
-  flyTo(c, c.clone().addScaledVector(dir, r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * (idx && idx.length ? 1.5 : 1.05)));
+  flyTo(c, c.clone().addScaledVector(dir, r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * (idx && idx.length ? 1.5 : 1.18)));
 }
 const VIEWS = { front: [0, 0, 1], back: [0, 0, -1], right: [-1, 0, 0], left: [1, 0, 0], top: [0, 1, 0.001], bottom: [0, -1, 0.001] };
 document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => {
   const d = new THREE.Vector3(...VIEWS[b.dataset.view]).normalize(), dist = camera.position.distanceTo(controls.target);
   flyTo(controls.target.clone(), controls.target.clone().addScaledVector(d, dist)); closePops();
 });
-$('recenter').onclick = () => frame();
 camera.position.set(center.x, center.y, center.z + H * 2.2); controls.target.copy(center); frame();
 
-// ---------- section ----------
+// ---------- tools: section + x-ray ----------
 const plane = new THREE.Plane(); let planeAxis = 'none', planeFlip = 1;
-renderer.localClippingEnabled = false;
+const toolsOn = () => $('toolsBtn').classList.toggle('on', planeAxis !== 'none' || xray !== 'normal');
 function setPlane(axis) {
   planeAxis = axis;
   document.querySelectorAll('[data-plane]').forEach(b => b.classList.toggle('on', b.dataset.plane === axis));
   updatePlane();
 }
 function updatePlane() {
-  if (planeAxis === 'none') { renderer.clippingPlanes = []; $('sectionBtn').classList.remove('on'); return; }
-  const t = $('cutPos').value / 100, ax = { sagittal: 'x', frontal: 'z', transverse: 'y' }[planeAxis];
-  const n = new THREE.Vector3(); n[ax] = -planeFlip;
-  const pos = THREE.MathUtils.lerp(world.min[ax], world.max[ax], t);
-  plane.normal.copy(n); plane.constant = planeFlip * pos;
-  renderer.clippingPlanes = [plane]; $('sectionBtn').classList.add('on');
+  if (planeAxis === 'none') renderer.clippingPlanes = [];
+  else {
+    const t = $('cutPos').value / 100, ax = { sagittal: 'x', frontal: 'z', transverse: 'y' }[planeAxis];
+    const n = new THREE.Vector3(); n[ax] = -planeFlip;
+    plane.normal.copy(n); plane.constant = planeFlip * THREE.MathUtils.lerp(world.min[ax], world.max[ax], t);
+    renderer.clippingPlanes = [plane];
+  }
+  toolsOn(); redraw();
 }
 document.querySelectorAll('[data-plane]').forEach(b => b.onclick = () => setPlane(b.dataset.plane));
 $('cutPos').oninput = updatePlane;
 $('cutFlip').onclick = () => { planeFlip *= -1; updatePlane(); };
 $('cutReset').onclick = () => { $('cutPos').value = 50; updatePlane(); };
-
-// ---------- x-ray ----------
 function setXray(m) {
   xray = m; document.querySelectorAll('[data-xray]').forEach(b => b.classList.toggle('on', b.dataset.xray === m));
-  $('xrayBtn').classList.toggle('on', m !== 'normal'); apply();
+  toolsOn(); apply();
 }
 document.querySelectorAll('[data-xray]').forEach(b => b.onclick = () => setXray(b.dataset.xray));
 $('ghost').oninput = e => { ghost = e.target.value / 100; apply(); };
 
 // ---------- popovers ----------
-const POPS = [['viewsBtn', 'viewsPop'], ['sectionBtn', 'sectionPop'], ['xrayBtn', 'xrayPop']];
+const POPS = [['viewsBtn', 'viewsPop'], ['toolsBtn', 'toolsPop']];
 function closePops(except) { POPS.forEach(([, p]) => p !== except && $(p).classList.remove('show')); }
 POPS.forEach(([b, p]) => $(b).addEventListener('click', e => { e.stopPropagation(); closePops(p); $(p).classList.toggle('show'); }));
 document.querySelectorAll('.pop').forEach(p => p.addEventListener('click', e => e.stopPropagation()));
 addEventListener('click', () => closePops());
 
-// ---------- pins ----------
-const pins = new Map(); // part index -> {el, pos}
+// ---------- pins + floating label ----------
+const pins = new Map();
+const boxCenter = idx => { const b = new THREE.Box3(); idx.forEach(j => b.expandByObject(parts[j].mesh)); return b.getCenter(new THREE.Vector3()); };
 function togglePin() {
   if (!sel.length) return;
-  const i = sel[0], key = selLabel ? 'g:' + selLabel : i;
-  if (pins.has(key)) { pins.get(key).el.remove(); pins.delete(key); return; }
-  const b = new THREE.Box3(); sel.forEach(j => b.expandByObject(parts[j].mesh));
+  const i = sel[0], k = selLabel ? 'g:' + selLabel : i;
+  if (pins.has(k)) { pins.get(k).el.remove(); pins.delete(k); redraw(); return; }
   const el = document.createElement('div'); el.className = 'pin';
   el.innerHTML = `<span>${esc(selLabel || label(parts[i]))}</span><i></i>`;
-  $('pins').appendChild(el); pins.set(key, { el, pos: b.getCenter(new THREE.Vector3()) });
+  $('pins').appendChild(el); pins.set(k, { el, pos: boxCenter(sel) }); redraw();
 }
-$('clearPins').onclick = () => { pins.forEach(p => p.el.remove()); pins.clear(); };
-const v = new THREE.Vector3();
-function placePins() {
-  pins.forEach(({ el, pos }) => {
-    v.copy(pos).project(camera);
-    const vis = v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
-    el.style.display = vis ? 'flex' : 'none';
-    el.style.left = (v.x + 1) / 2 * innerWidth + 'px'; el.style.top = (1 - v.y) / 2 * innerHeight + 'px';
-  });
+$('clearPins').onclick = () => { pins.forEach(p => p.el.remove()); pins.clear(); redraw(); };
+const v = new THREE.Vector3(), callout = $('callout');
+let calloutFor = null, calloutPos = new THREE.Vector3();
+function toScreen(pos, el, disp) {
+  v.copy(pos).project(camera);
+  const vis = v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05;
+  el.style.display = vis ? disp : 'none';
+  el.style.left = (v.x + 1) / 2 * innerWidth + 'px'; el.style.top = (1 - v.y) / 2 * innerHeight + 'px';
+}
+function placeLabels() {
+  pins.forEach(({ el, pos }) => toScreen(pos, el, 'flex'));
+  if (!sel.length) { callout.style.display = 'none'; calloutFor = null; return; }
+  const k = sel.join(',');
+  if (calloutFor !== k) { calloutFor = k; calloutPos = boxCenter(sel); callout.querySelector('span').textContent = $('cName').textContent; }
+  toScreen(calloutPos, callout, 'block');
+  const card = $('card').getBoundingClientRect(), x = parseFloat(callout.style.left), w = callout.querySelector('span').offsetWidth + 60;
+  callout.classList.toggle('flip', document.body.classList.contains('card-open') && card.top < 200 && x + w > card.left - 12); // keep clear of the card
+}
+
+// ---------- orientation figure (small person in the corner that turns with the camera) ----------
+const mini = new THREE.Scene(), miniCam = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
+{ const skin = new THREE.MeshStandardMaterial({ color: 0xd9d4ca, roughness: 0.6 }), gold = new THREE.MeshStandardMaterial({ color: 0xe8b95a, roughness: 0.4 });
+  const add = (geo, mat, x, y, z, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.z = rz; mini.add(m); return m; };
+  add(new THREE.SphereGeometry(0.11, 24, 16), skin, 0, 0.78, 0);
+  add(new THREE.SphereGeometry(0.03, 12, 8), gold, 0, 0.78, 0.1); // nose marks the front
+  add(new THREE.CapsuleGeometry(0.14, 0.3, 6, 16), skin, 0, 0.42, 0);
+  for (const s of [-1, 1]) {
+    add(new THREE.CapsuleGeometry(0.045, 0.32, 4, 10), skin, s * 0.21, 0.42, 0, s * 0.15);
+    add(new THREE.CapsuleGeometry(0.055, 0.36, 4, 10), skin, s * 0.075, 0.02, 0);
+    add(new THREE.BoxGeometry(0.07, 0.04, 0.13), gold, s * 0.075, -0.2, 0.03); // feet point forward
+  }
+  mini.add(new THREE.HemisphereLight(0xffffff, 0x333333, 1.6));
+  const dl = new THREE.DirectionalLight(0xffffff, 1.5); dl.position.set(1, 2, 3); miniCam.add(dl); mini.add(miniCam);
+}
+const orientEl = $('orient');
+orientEl.addEventListener('transitionend', redraw); // it slides aside when the card opens
+function renderOrient() {
+  const r = orientEl.getBoundingClientRect(); if (!r.width) return;
+  miniCam.position.copy(camera.position).sub(controls.target).normalize().multiplyScalar(3.4).add(new THREE.Vector3(0, 0.32, 0));
+  miniCam.up.copy(camera.up); miniCam.lookAt(0, 0.32, 0);
+  const planes = renderer.clippingPlanes; renderer.clippingPlanes = [];
+  const pad = r.width * 0.06, x = r.left + pad, y = innerHeight - r.bottom + pad, s = r.width - 2 * pad;
+  renderer.setViewport(x, y, s, s); renderer.setScissor(x, y, s, s); renderer.setScissorTest(true);
+  renderer.clearDepth(); renderer.render(mini, miniCam);
+  renderer.setScissorTest(false); renderer.setViewport(0, 0, innerWidth, innerHeight); renderer.clippingPlanes = planes;
 }
 
 // ---------- search ----------
 const index = [];
 { const seen = new Set();
   parts.forEach((p, i) => { const k = p.name.toLowerCase(); if (!seen.has(k)) { seen.add(k); index.push({ name: p.name, sys: p.sys, i }); } });
-  for (const [k, d] of Object.entries(DETAILS)) {
-    const common = (d.fn.match(/^([A-Z][a-z]+(?: [a-z]+)?)\./) || [])[1]; // e.g. "Anterior pituitary." -> alias
-    const p = parts.find(p => p.name.toLowerCase() === k);
-    if (common && p) index.push({ name: common, alias: p.name, sys: p.sys, i: parts.indexOf(p) });
-  } }
+  for (const [k, c] of Object.entries(COMMON)) { const i = parts.findIndex(p => p.name.toLowerCase() === k); if (i >= 0) index.push({ name: c, alias: parts[i].name, sys: parts[i].sys, i }); } }
 const search = $('search'), results = $('results'); let hits = [], active = 0;
 search.addEventListener('input', () => {
   const q = search.value.trim().toLowerCase();
@@ -441,28 +560,72 @@ search.addEventListener('keydown', e => {
 });
 search.addEventListener('blur', () => setTimeout(() => results.style.display = 'none', 150));
 function go(h) {
-  results.style.display = 'none'; search.value = h.alias || h.name; search.blur();
-  const p = parts[h.i], same = parts.map((q, i) => q.name === p.name ? i : -1).filter(i => i >= 0); // both sides
+  results.style.display = 'none'; search.value = h.name; search.blur();
+  const p = parts[h.i], same = idxWhere(q => q.name === p.name); // both sides
   commit(); same.forEach(i => { if (st[i] === 1) st[i] = 0; });
-  sel = same; selLabel = ''; fadeRest = true; apply(); showCard(); frame(same);
-  if (same.length > 1) { sel = [same[0]]; apply(); showCard(); }
+  sel = [same[0]]; selLabel = ''; fadeRest = true; apply(); showCard(); frame(same);
 }
+
+// ---------- guided tour (first visit) ----------
+const TOUR = [
+  { t: 'Welcome', x: 'This is a 3D human body. Drag to turn it, and scroll or pinch to zoom.' },
+  { sel: '#starters', t: 'Quick start', x: 'Jump straight to the skeleton, the heart or another system with one tap.' },
+  { sel: '#toggleLeft', t: 'Body systems', x: 'Open this to turn systems on or off, or to see every part inside one.' },
+  { t: 'Click any part', x: 'Point at a part to see its name. Click it to read what it does.' },
+  { sel: '#reset', t: 'Lost? Reset', x: 'This button always takes you back to the start.' },
+];
+let tourStep = -1;
+function tourShow(n) {
+  document.querySelectorAll('.tour-hl').forEach(e => e.classList.remove('tour-hl'));
+  document.querySelectorAll('.tour-raise').forEach(e => { e.classList.remove('tour-raise'); e.style.zIndex = ''; });
+  tourStep = n;
+  if (n < 0 || n >= TOUR.length) { $('tour').style.display = $('tourDim').style.display = 'none'; tourStep = -1; localStorage.setItem('anatomyTour', '1'); idleAt = performance.now(); return; }
+  const s = TOUR[n], box = $('tour');
+  $('tourTitle').textContent = s.t; $('tourText').textContent = s.x;
+  $('tourDots').innerHTML = TOUR.map((_, i) => `<i class="${i === n ? 'on' : ''}"></i>`).join('');
+  $('tourNext').textContent = n === TOUR.length - 1 ? 'Done' : 'Next';
+  box.style.display = 'block'; $('tourDim').style.display = 'block';
+  const bw = box.offsetWidth, bh = box.offsetHeight;
+  let x = (innerWidth - bw) / 2, y = (innerHeight - bh) / 2;
+  if (s.sel) {
+    const el = document.querySelector(s.sel), r = el.getBoundingClientRect(), holder = el.closest('#top, #bar, #starters') || el;
+    el.classList.add('tour-hl'); holder.classList.add('tour-raise'); holder.style.zIndex = 17;
+    x = Math.min(Math.max(16, r.left + r.width / 2 - bw / 2), innerWidth - bw - 16);
+    y = r.top > innerHeight / 2 ? r.top - bh - 16 : r.bottom + 16;
+  }
+  box.style.left = x + 'px'; box.style.top = y + 'px';
+}
+$('tourNext').onclick = () => tourShow(tourStep + 1);
+$('tourSkip').onclick = () => tourShow(-1);
+$('tourAgain').onclick = () => { $('help').classList.remove('show'); deselect(); tourShow(0); };
 
 // ---------- help ----------
 $('helpBtn').onclick = () => $('help').classList.add('show');
-$('helpClose').onclick = () => { $('help').classList.remove('show'); localStorage.setItem('anatomyHelpSeen', '1'); };
+$('helpClose').onclick = () => $('help').classList.remove('show');
 $('help').onclick = e => { if (e.target.id === 'help') $('helpClose').click(); };
-if (!localStorage.getItem('anatomyHelpSeen')) $('help').classList.add('show');
+
+// ---------- idle auto-spin ----------
+let idleAt = performance.now(), spinAllowed = localStorage.getItem('anatomySpin') !== '0';
+const stopSpin = () => { idleAt = performance.now(); if (controls.autoRotate) controls.autoRotate = false; };
+['pointerdown', 'wheel', 'keydown', 'touchstart'].forEach(ev => addEventListener(ev, stopSpin, { passive: true }));
+$('spinBtn').classList.toggle('on', spinAllowed);
+$('spinBtn').onclick = () => { spinAllowed = !spinAllowed; localStorage.setItem('anatomySpin', spinAllowed ? '1' : '0'); $('spinBtn').classList.toggle('on', spinAllowed); stopSpin(); };
 
 // ---------- go ----------
 apply();
-$('loading').style.opacity = 0; setTimeout(() => $('loading').remove(), 400);
-renderer.setAnimationLoop(() => {
+$('loading').style.opacity = 0; setTimeout(() => $('loading').remove(), 600);
+if (!localStorage.getItem('anatomyTour')) setTimeout(() => tourShow(0), 700);
+renderer.setAnimationLoop(now => {
   if (anim) {
-    anim.t = Math.min(anim.t + 0.06, 1); const k = 1 - Math.pow(1 - anim.t, 3);
+    anim.t = Math.min(anim.t + 0.045, 1); const k = 1 - Math.pow(1 - anim.t, 3);
     controls.target.lerpVectors(anim.ft, anim.tt, k); camera.position.lerpVectors(anim.fp, anim.tp, k);
     if (anim.t >= 1) anim = null;
+    dirty = true;
   }
-  controls.update(); renderer.render(scene, camera); placePins();
+  if (spinAllowed && !controls.autoRotate && !sel.length && tourStep < 0 && !anim && now - idleAt > 8000) controls.autoRotate = true;
+  controls.update();
+  if (!dirty) return; // render only when something changed
+  dirty = false;
+  renderer.render(scene, camera); renderOrient(); placeLabels();
 });
-window.__anatomy = { parts, st, apply, select, findDetails, ACTIONS, setPlane, setXray }; // for testing
+window.__anatomy = { parts, st, apply, select, findDetails, ACTIONS, setPlane, setXray, tourShow }; // for testing

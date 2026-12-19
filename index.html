@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Human Anatomy 3D Viewer</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b0c0f">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Anatomy 3D">
 <link rel="preconnect" href="https://rsms.me/">
 <link rel="stylesheet" href="https://rsms.me/inter/inter.css">
 <style>
@@ -64,7 +71,6 @@
   .sex button[data-sex=male].on { background:rgba(90,145,255,.22); color:#9cc0ff; }
   .sex button[data-sex=female].on { background:rgba(255,110,170,.22); color:#ffa3cb; }
 
-  #fsBtn { display:none; }
   /* panels */
   .panel { position:fixed; border-radius:22px; z-index:5; display:flex; flex-direction:column; overflow:hidden; }
   #left { top:74px; left:16px; bottom:16px; width:356px; transform:translateX(calc(-100% - 32px)); opacity:0; visibility:hidden;
@@ -218,6 +224,79 @@
   #help .hb { display:flex; gap:10px; justify-content:flex-end; margin-top:20px; }
   #help .hb .btn { flex:none; padding:0 18px; }
 
+  /* performance + download popovers drop down from the top bar */
+  .pop.down { bottom:auto; top:calc(100% + 12px); left:0; transform:translate(0,-8px); z-index:9; }
+  .pop.down.show { transform:none; }
+  .pop.down.right { left:auto; right:0; }
+  #perfPop { width:330px; }
+  #dlPop { width:360px; max-height:calc(100vh - 100px); overflow:auto; }
+  .btn.gold { background:linear-gradient(145deg,#f5d68f,#d9a447); color:#1b1408; border:0; font-weight:650; }
+  .btn.gold:hover { color:#1b1408; }
+  .btn.wide { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; flex:none; }
+  .opts { display:flex; flex-direction:column; gap:6px; margin-top:12px; }
+  .opts button { text-align:left; border:1px solid var(--line); background:rgba(255,255,255,.03); border-radius:14px; padding:9px 12px 9px 40px; cursor:pointer; position:relative; }
+  .opts button b { display:block; font-size:13.5px; font-weight:600; }
+  .opts button span { display:block; font-size:12px; color:var(--muted); line-height:1.4; }
+  .opts button::before { content:""; position:absolute; left:12px; top:50%; width:18px; height:18px; margin-top:-9px; border-radius:6px; border:1.5px solid var(--muted); }
+  .opts button.on { border-color:rgba(232,185,90,.55); background:var(--accentBg); }
+  .opts button.on::before { background:var(--accent); border-color:var(--accent); box-shadow:inset 0 0 0 3px #1b1408; }
+  #perfMode.on { box-shadow:0 0 0 3px rgba(232,185,90,.35); }
+  /* red glowing download button */
+  #dlBtn { color:#fff; background:linear-gradient(145deg,#ff6060,#c8202e); border-color:rgba(255,130,130,.55); animation:dlGlow 2.4s ease-in-out infinite; }
+  #dlBtn:hover { color:#fff; border-color:#ffb0b0; }
+  @keyframes dlGlow { 0%,100% { box-shadow:var(--shadow), 0 0 10px rgba(255,60,60,.35); } 50% { box-shadow:var(--shadow), 0 0 0 5px rgba(255,70,70,.16), 0 0 28px rgba(255,60,60,.7); } }
+  .stepsWrap { display:flex; flex-direction:column; gap:10px; margin-top:12px; }
+  .steps { border:1px solid var(--line); border-radius:14px; padding:10px 14px; }
+  .steps.mine { order:-1; border-color:rgba(232,185,90,.5); }
+  .steps h4 { margin:0 0 6px; font-size:13.5px; }
+  .steps ol { margin:0; padding-left:18px; color:var(--soft); font-size:13px; line-height:1.55; }
+  .steps li { margin-bottom:4px; }
+  #installNow { margin-top:12px; }
+  /* card: in-depth + close-up */
+  .cardx { display:flex; gap:8px; padding:0 18px 14px; }
+  .cardx .btn { display:flex; align-items:center; justify-content:center; gap:7px; padding:0 10px; }
+  .attach { font-size:13.5px !important; display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; }
+  .attach i { width:10px; height:10px; border-radius:50%; display:inline-block; }
+  .attach i.o { background:#ff5a4e; } .attach i.e { background:#4d9bff; }
+  .attach button { border:1px solid var(--line); background:none; color:var(--soft); border-radius:999px; padding:2px 10px; cursor:pointer; font-size:12.5px; }
+  /* in-depth panel */
+  #deep { top:74px; left:16px; width:300px; padding:18px 18px 16px; transform:translateX(calc(-100% - 32px)); opacity:0; visibility:hidden; transition:transform .4s var(--ease), opacity .3s, visibility .4s; gap:2px; overflow:auto; max-height:calc(100vh - 170px); }
+  body.deep #deep { transform:none; opacity:1; visibility:visible; }
+  .dhead { display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:8px; }
+  .dhead small { color:var(--accent); font-size:11.5px; text-transform:uppercase; letter-spacing:.08em; font-weight:600; }
+  #deep label { color:var(--muted); font-size:12.5px; margin-top:6px; }
+  #deep input[type=range] { width:100%; accent-color:var(--accent); }
+  .drow { display:flex; align-items:center; gap:4px; margin-top:8px; font-size:14px; font-weight:500; }
+  .drow span { flex:1; }
+  .drow .ib { border:1px solid var(--line); font-size:18px; }
+  .dtxt { color:var(--muted); font-size:12.5px; line-height:1.45; min-height:18px; }
+  .dbtns { display:flex; gap:8px; margin-top:12px; }
+  .dbtns .btn.on, .cardx .btn.on { border-color:rgba(232,185,90,.6); color:var(--accent2); background:var(--accentBg); }
+  #flowInfo { margin-top:8px; }
+  /* floating tags: in-depth labels, guides, bony landmarks */
+  .tag { position:fixed; transform:translate(-50%,-50%); z-index:3; pointer-events:none; background:rgba(14,15,18,.82); border:1px solid var(--line2); color:var(--text); border-radius:999px; padding:2px 9px; font-size:11.5px; white-space:nowrap; backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); }
+  button.tag { pointer-events:auto; cursor:pointer; font:inherit; font-size:11.5px; }
+  button.tag:hover { border-color:rgba(232,185,90,.6); color:var(--accent2); }
+  .tag.lm { transform:translate(-5px,-50%); padding-left:16px; border-color:rgba(232,185,90,.45); }
+  .tag.lm::before { content:""; position:absolute; left:3px; top:50%; width:8px; height:8px; margin-top:-4px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 3px rgba(232,185,90,.3); }
+  .tag.flash { animation:flash 1.2s; }
+  @keyframes flash { 30% { background:var(--accent); color:#1b1408; } }
+  .tag.g-plane { color:var(--accent2); } .tag.g-line { color:#8fe3ff; } .tag.g-direction { color:#f5d68f; } .tag.g-movement { color:#9ef0a8; }
+  #pivotDot { position:fixed; width:14px; height:14px; margin:-7px 0 0 -7px; border-radius:50%; border:2px solid var(--accent); box-shadow:0 0 0 4px rgba(232,185,90,.25); pointer-events:none; z-index:3; display:none; }
+  /* full-guide menu */
+  .modal { position:fixed; inset:0; background:rgba(0,0,0,.5); display:none; place-items:center; z-index:18; }
+  .modal.show { display:grid; animation:fadeIn .3s var(--ease); }
+  .modal .box { border-radius:24px; padding:28px 30px; width:min(540px,92vw); background:var(--glass2); max-height:90vh; overflow:auto; }
+  .glist { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:16px; }
+  .glist button { border:1px solid var(--line); background:rgba(255,255,255,.03); border-radius:14px; padding:12px 14px; text-align:left; cursor:pointer; font-size:14px; font-weight:500; }
+  .glist button:hover { border-color:rgba(232,185,90,.55); color:var(--accent2); }
+  .modal .hb { display:flex; gap:10px; justify-content:flex-end; margin-top:20px; }
+  .modal .hb .btn { flex:none; padding:0 18px; display:flex; align-items:center; gap:6px; }
+  #tourChap { display:block; color:var(--accent); font-size:11.5px; text-transform:uppercase; letter-spacing:.08em; font-weight:600; margin-bottom:2px; }
+  #tourChap:empty { display:none; }
+  #tourBack { background:rgba(255,255,255,.08); color:var(--text); }
+  #tour .dots span { color:var(--muted); font-size:12.5px; font-variant-numeric:tabular-nums; }
+
   @media (max-width: 860px) {
     #top { top:12px; left:12px; right:12px; gap:8px; }
     #left { top:124px; left:12px; width:calc(100vw - 24px); bottom:auto; max-height:58vh; }
@@ -246,7 +325,6 @@
     #results button { padding:13px 12px; font-size:15px; }
     .sex button { height:38px; padding:0 11px; }
     .sex button span { display:none; }
-    #fsBtn:not([hidden]) { display:inline-flex; }
     /* info card = bottom sheet: swipe down to close, up for more */
     #card { left:0; right:0; bottom:0; top:auto; height:50vh; border-radius:24px 24px 0 0; z-index:8; transform:translateY(105%); transition:transform .35s var(--ease), height .35s var(--ease), opacity .3s, visibility .35s; }
     #card.full { height:88vh; }
@@ -256,6 +334,17 @@
     #cBody p, #cBody ul { font-size:16px; }
     .actions button { font-size:12.5px; min-height:60px; }
     .leaf, .near button { font-size:15px; min-height:44px; }
+    #top .iconbtn, #perfBtn { width:42px; padding:0; justify-content:center; }
+    #perfBtn .lbl { display:none; }
+    .pop.down { position:fixed; left:12px; right:12px; top:124px; width:auto !important; max-height:calc(100vh - 140px); overflow:auto; }
+    #starters { flex-wrap:nowrap; overflow-x:auto; justify-content:flex-start; width:calc(100vw - 24px); max-width:none; padding:4px 2px; scrollbar-width:none; }
+    #starters::-webkit-scrollbar { display:none; }
+    #starters .pbtn { flex:none; }
+    #deep { top:124px; left:12px; right:12px; width:auto; max-height:24vh; padding:14px; }
+    body.deep #card:not(.full) { height:30vh; } /* leave the organ room between the two panels */
+    body.deep #orient { display:none; }
+    .glist { grid-template-columns:1fr; }
+    .cardx { padding:0 14px 12px; }
   }
   @media (max-height: 500px) and (orientation: landscape) { /* phone turned sideways */
     #card { left:auto; right:12px; top:12px; bottom:12px; width:min(380px, 46vw); height:auto; border-radius:22px; transform:translateX(110%); }
@@ -288,6 +377,11 @@
   <symbol id="i-reveal" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"/></symbol>
   <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></symbol>
+  <symbol id="i-grad" viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5M22 9v6"/></symbol>
+  <symbol id="i-explode" viewBox="0 0 24 24"><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M4 4l3 3M20 4l-3 3M4 20l3-3M20 20l-3-3"/></symbol>
+  <symbol id="i-micro" viewBox="0 0 24 24"><path d="M9 3h4l-1 7h-2zM8 21h10M12 17a5 5 0 0 0 5-5M10 10v4a3 3 0 0 0 3 3M6 21v-2"/></symbol>
   <!-- body system icons -->
   <symbol id="s-skeletal" viewBox="0 0 24 24"><path d="M7.5 5.5a2 2 0 1 1 2.8-2.8L13.7 6l-1.4 1.4zM16.5 18.5a2 2 0 1 1-2.8 2.8L10.3 18l1.4-1.4zM8 7l9 9"/><path d="M5.5 7.5a2 2 0 1 1 2-2M18.5 16.5a2 2 0 1 1-2 2"/></symbol>
   <symbol id="s-joints" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v5.5M12 15.5V21M8 4.5l2 4M16 19.5l-2-4"/></symbol>
@@ -323,12 +417,43 @@
     <button data-sex="male" aria-label="Male body" title="Male body"><b>♂</b><span>Male</span></button>
     <button data-sex="female" aria-label="Female body" title="Female body"><b>♀</b><span>Female</span></button>
   </div>
+  <div class="pop-wrap">
+    <button class="pbtn" id="perfBtn" aria-label="Performance settings" title="Performance settings"><svg class="icon"><use href="#i-bolt"/></svg><span class="lbl">Performance</span></button>
+    <div class="pop glass down" id="perfPop">
+      <button class="btn gold wide" id="perfMode"><svg class="icon"><use href="#i-bolt"/></svg>Performance mode</button>
+      <p class="hint">One tap: no shadows, faster rendering, merged pieces, normal detail.</p>
+      <div class="opts">
+        <button data-perf="shadows"><b>Shadows</b><span>Soft shadows under and on the body</span></button>
+        <button data-perf="fast"><b>Faster rendering</b><span>A little softer while it moves, sharp when you stop</span></button>
+        <button data-perf="merge"><b>Merge pieces</b><span>Draws the body in big batches instead of 3,000 pieces</span></button>
+        <button data-perf="hd"><b>High detail muscles</b><span>About 3x sharper muscles (6 MB download, slower)</span></button>
+      </div>
+      <p class="hint" id="perfStat"></p>
+    </div>
+  </div>
   <div id="searchWrap">
     <svg class="icon"><use href="#i-search"/></svg>
     <input id="search" type="search" placeholder="Search a body part, e.g. heart or femur" aria-label="Search a body part" autocomplete="off">
     <div id="results" class="glass" role="listbox"></div>
   </div>
-  <button class="pbtn iconbtn" id="fsBtn" aria-label="Full screen" title="Full screen" hidden><svg class="icon"><use href="#i-center"/></svg></button>
+  <div class="pop-wrap">
+    <button class="pbtn iconbtn" id="dlBtn" aria-label="Download the app" title="Download the app"><svg class="icon"><use href="#i-download"/></svg></button>
+    <div class="pop glass down right" id="dlPop">
+      <h3>Get the app</h3>
+      <p class="hint" style="margin-top:0">Install it like an app: its own icon, works offline after the first visit, and updates itself whenever you're online.</p>
+      <div class="seg"><button data-dl="phone">Phone</button><button data-dl="computer">Mac / computer</button></div>
+      <button class="btn gold wide" id="installNow" hidden><svg class="icon"><use href="#i-download"/></svg>Install now</button>
+      <div class="stepsWrap" id="dlPhone">
+        <div class="steps" id="stIos"><h4>iPhone or iPad (Safari)</h4><ol><li>Tap the <b>Share</b> button (a square with an arrow) at the bottom of Safari.</li><li>Scroll down and tap <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b>. The app icon appears on your home screen.</li></ol></div>
+        <div class="steps" id="stAndroid"><h4>Android (Chrome)</h4><ol><li>Tap <b>Install now</b> above if you see it, or the <b>⋮</b> menu at the top right.</li><li>Tap <b>Install app</b> (or <b>Add to Home screen</b>).</li><li>Tap <b>Install</b>. The app appears with your other apps.</li></ol></div>
+      </div>
+      <div class="stepsWrap" id="dlComputer">
+        <div class="steps" id="stChrome"><h4>Chrome or Edge (Mac or Windows)</h4><ol><li>Click <b>Install now</b> above if you see it, or the install icon (a screen with a down arrow) at the right end of the address bar.</li><li>Click <b>Install</b>. It opens in its own window and shows up in your Dock or Start menu.</li></ol></div>
+        <div class="steps" id="stSafari"><h4>Safari on a Mac</h4><ol><li>Click <b>File</b> in the menu bar at the top of the screen.</li><li>Click <b>Add to Dock…</b></li><li>Click <b>Add</b>. The app appears in your Dock and Launchpad.</li></ol></div>
+      </div>
+    </div>
+  </div>
+  <button class="pbtn iconbtn" id="guideBtn" aria-label="Full guide" title="Full guide: learn every button and mode"><svg class="icon"><use href="#i-grad"/></svg></button>
   <button class="pbtn iconbtn" id="helpBtn" aria-label="Help" title="Help"><svg class="icon"><use href="#i-help"/></svg></button>
 </div>
 
@@ -369,6 +494,10 @@
     <button data-act="reveal" title="Show all hidden parts (R)"><svg class="icon"><use href="#i-reveal"/></svg>Show all</button>
     <button data-act="inside" title="Cut it open to see inside (L)"><svg class="icon"><use href="#i-layers"/></svg>Look inside</button>
   </div>
+  <div class="cardx">
+    <button class="btn" id="deepBtn" title="The whole organ on its own: pull apart, peel, tour, labels (D)"><svg class="icon"><use href="#i-explode"/></svg><span>In-depth view</span></button>
+    <button class="btn" id="microBtn" hidden><svg class="icon"><use href="#i-micro"/></svg><span>Up close</span></button>
+  </div>
   <div class="divider"></div>
   <div id="cBody"></div>
 </aside>
@@ -380,6 +509,10 @@
   <button class="pbtn" data-start="brain"><svg class="icon"><use href="#s-brain"/></svg>Brain</button>
   <button class="pbtn" data-start="lungs"><svg class="icon"><use href="#s-respiratory"/></svg>Lungs</button>
   <button class="pbtn" data-start="digestive"><svg class="icon"><use href="#s-digestive"/></svg>Digestion</button>
+  <button class="pbtn" data-start="reproductive"><svg class="icon"><use href="#s-reproductive"/></svg>Reproductive</button>
+  <button class="pbtn" data-start="nervous"><svg class="icon"><use href="#s-nervous"/></svg>Nervous</button>
+  <button class="pbtn" data-start="endocrine"><svg class="icon"><use href="#s-endocrine"/></svg>Endocrine</button>
+  <button class="pbtn" data-start="urinary"><svg class="icon"><use href="#s-urinary"/></svg>Urinary</button>
 </div>
 
 <nav id="bar" class="glass" aria-label="View tools">
@@ -392,6 +525,9 @@
         <button data-view="right">Right side</button><button data-view="left">Left side</button>
         <button data-view="top">Top</button><button data-view="bottom">Bottom</button>
       </div>
+      <h3>Moving</h3>
+      <div class="grid"><button id="slideBtn" style="grid-column:span 2">Slide mode: drag moves, doesn't turn</button><button id="fsBtn" style="grid-column:span 2" hidden>Full screen</button></div>
+      <p class="hint">Or right-drag / two fingers. Double-click a spot to turn around it.</p>
     </div>
   </div>
   <div class="pop-wrap">
@@ -412,6 +548,16 @@
       </div>
       <label for="ghost">Outline of hidden parts</label>
       <input type="range" id="ghost" min="0" max="30" value="10">
+      <h3>Guides</h3>
+      <div class="grid">
+        <button data-guide="plane">Body planes</button><button data-guide="line">Reference lines</button>
+        <button data-guide="direction">Directions</button><button data-guide="movement">Movements</button>
+      </div>
+      <h3>Close-ups</h3>
+      <div class="grid">
+        <button data-micro="skin">Skin layers</button><button data-micro="fibre">Muscle fibre</button>
+        <button data-micro="sarcomere">Sarcomere</button><button data-micro="nmj">Nerve-muscle junction</button>
+      </div>
       <h3>Labels</h3>
       <div class="grid"><button id="clearPins">Remove all pins</button><button id="spinBtn">Auto-spin</button></div>
     </div>
@@ -423,16 +569,40 @@
   <button class="tb sq" id="redo" title="Redo (Ctrl/Cmd+Shift+Z)" aria-label="Redo" disabled><svg class="icon"><use href="#i-redo"/></svg></button>
 </nav>
 
+<aside class="panel glass" id="deep" aria-label="In-depth view">
+  <div class="dhead"><div><small>In-depth view</small><h2 id="deepName"></h2></div><button class="ib" id="deepClose" aria-label="Leave in-depth view" title="Back to the whole body (D)"><svg class="icon"><use href="#i-x"/></svg></button></div>
+  <label for="deepEx">Pull apart</label>
+  <input type="range" id="deepEx" min="0" max="100" value="0">
+  <div class="drow"><span>Peel layers</span><button class="ib" id="peelLess" aria-label="Put a layer back" title="Put a layer back">−</button><button class="ib" id="peelMore" aria-label="Peel off the outer layer" title="Peel off the outer layer">+</button></div>
+  <div class="dtxt" id="peelTxt"></div>
+  <div class="drow"><span>Tour the parts</span><button class="ib" id="tourPrev" aria-label="Previous part">‹</button><button class="ib" id="tourNextP" aria-label="Next part">›</button></div>
+  <div class="dtxt" id="tourTxt"></div>
+  <div class="dbtns"><button class="btn" id="deepLabels">Name labels</button><button class="btn" id="flowBtn" hidden>Blood flow</button></div>
+  <div class="dtxt" id="flowInfo" hidden><b style="color:#7fb0ff">Blue</b>: oxygen-poor blood from the body → right atrium → tricuspid valve → right ventricle → pulmonary valve → lungs.<br><b style="color:#ff7a7a">Red</b>: oxygen-rich blood from the lungs → left atrium → mitral valve → left ventricle → aortic valve → aorta → body.</div>
+</aside>
+
 <div id="orient" aria-hidden="true"><small>FRONT ↑</small></div>
+<div id="tags"></div>
+<div id="pivotDot"></div>
 <div id="tip"></div>
 <div id="pins"></div>
 <div id="callout"><b></b><i></i><span></span></div>
 
 <div id="tourDim"></div>
 <div id="tour" class="glass" role="dialog" aria-live="polite">
+  <small id="tourChap"></small>
   <h3 id="tourTitle"></h3>
   <p id="tourText"></p>
-  <div class="foot"><div class="dots" id="tourDots"></div><button id="tourSkip">Skip</button><button id="tourNext">Next</button></div>
+  <div class="foot"><div class="dots" id="tourDots"></div><button id="tourSkip">Skip</button><button id="tourBack" hidden>Back</button><button id="tourNext">Next</button></div>
+</div>
+
+<div id="guideMenu" class="modal" role="dialog" aria-modal="true" aria-label="Full guide">
+  <div class="box glass">
+    <h2>Full guide</h2>
+    <div class="sub">Learn every button and mode, step by step. Start from the beginning or jump to a chapter.</div>
+    <div class="glist" id="guideList"></div>
+    <div class="hb"><button class="btn" id="guideClose">Not now</button><button class="btn gold" id="guideStart"><svg class="icon"><use href="#i-play"/></svg>Start from the beginning</button></div>
+  </div>
 </div>
 
 <div id="help" role="dialog" aria-modal="true" aria-label="Help">
@@ -440,19 +610,21 @@
     <h2>How to use</h2>
     <table>
       <tr><td>Turn the body</td><td>Drag</td></tr>
-      <tr><td>Zoom</td><td>Scroll or pinch</td></tr>
-      <tr><td>Move sideways</td><td>Right-drag or two fingers</td></tr>
+      <tr><td>Zoom (toward the pointer)</td><td>Scroll or pinch</td></tr>
+      <tr><td>Turn around a spot</td><td>Double-click or double-tap it</td></tr>
+      <tr><td>Slide the view</td><td>Right-drag, Shift-drag or two fingers</td></tr>
       <tr><td>See a part's name</td><td>Point at it</td></tr>
       <tr><td>Learn about a part</td><td>Click it</td></tr>
-      <tr><td>Pin a name label</td><td>Double-click a part</td></tr>
+      <tr><td>Pin a name label</td><td>P, or Pin label in the card</td></tr>
       <tr><td>Back to the start</td><td>Reset view, or double-click empty space</td></tr>
       <tr><td>Show only / Hide / See-through / Fade others</td><td>I / H / T / F</td></tr>
       <tr><td>Zoom to / Pin / Show all / Close</td><td>C / P / R / Esc</td></tr>
       <tr><td>Look inside the selected part</td><td>L</td></tr>
+      <tr><td>In-depth view of its organ</td><td>D</td></tr>
       <tr><td>Open or close Body systems</td><td>S</td></tr>
       <tr><td>Undo / Redo</td><td>Ctrl/Cmd+Z / +Shift</td></tr>
     </table>
-    <p class="foot">3D models and descriptions: <a href="https://www.z-anatomy.com/" target="_blank" rel="noopener">Z-Anatomy</a> (CC BY-SA 4.0; descriptions partly from Wikipedia, CC BY-SA). Female organs: <a href="https://humanatlas.io/3d-reference-library" target="_blank" rel="noopener">HuBMAP Human Reference Atlas</a> (Visible Human Female, CC BY 4.0), fitted to this body. Latin names: Z-Anatomy TA2. Simplified for the web. For study, not medical advice.</p>
+    <p class="foot">3D models and descriptions: <a href="https://www.z-anatomy.com/" target="_blank" rel="noopener">Z-Anatomy</a> (CC BY-SA 4.0; descriptions partly from Wikipedia, CC BY-SA). Female organs: <a href="https://humanatlas.io/3d-reference-library" target="_blank" rel="noopener">HuBMAP Human Reference Atlas</a> (Visible Human Female, CC BY 4.0), fitted to this body. Latin names: Z-Anatomy TA2. Muscle attachments, bony landmarks and guides: Z-Anatomy. Skin close-up: <a href="https://github.com/organui/skin-3d" target="_blank" rel="noopener">OrganUI Skin</a> model (CC0). Muscle and nerve-muscle close-ups: original schematic models, inspired by <a href="https://github.com/shotaronowhere/titin-3d" target="_blank" rel="noopener">titin-3d</a> and <a href="https://github.com/Blimp3/als-motor-unit-exhibit" target="_blank" rel="noopener">Lower Motor Unit</a>. Simplified for the web. For study, not medical advice.</p>
     <div class="hb"><button class="btn" id="tourAgain"><svg class="icon" style="vertical-align:-4px;margin-right:4px"><use href="#i-play"/></svg>Take the tour</button><button class="btn" id="helpClose">Got it</button></div>
   </div>
 </div>
@@ -460,7 +632,8 @@
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+  "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.8.3/build/index.module.js"
 } }
 </script>
 <script src="details.js"></script>

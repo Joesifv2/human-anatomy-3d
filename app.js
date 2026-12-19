@@ -3,6 +3,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { computeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
+THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree; THREE.Mesh.prototype.raycast = acceleratedRaycast; // fast hover picking
 
 // key, label, colour (panel badge + model tint)
 const SYSTEMS = [
@@ -18,6 +20,9 @@ const SYSTEMS = [
 const FILES = [...SYSTEMS.map(s => s[0]).filter(k => k !== 'regions'), 'extra'];
 const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) < 600;
 const SYS = Object.fromEntries(SYSTEMS.map(([k, l, c]) => [k, { label: l, color: c }]));
+// Performance panel settings, kept between visits
+const PERF = Object.assign({ shadows: !PHONE, fast: true, merge: true, hd: false }, JSON.parse(localStorage.getItem('anatomyPerf') || '{}'));
+const savePerf = () => localStorage.setItem('anatomyPerf', JSON.stringify(PERF));
 const BLOCK_SYSTEMS = new Set(['cardiovascular', 'nervous', 'lymphatic']); // "Whole groups" applies to these
 const $ = id => document.getElementById(id);
 const hex = c => '#' + c.toString(16).padStart(6, '0');
@@ -69,14 +74,16 @@ function surface(sh) {
   diffuseColor.rgb *= 1.0 - faa * 0.11 * (0.5 + 0.5 * sin(fq));
 #endif`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-  totalEmissiveRadiance += vec3(0.42, 0.52, 0.68) * pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 3.0) * 0.22;`);
+  totalEmissiveRadiance += vec3(0.42, 0.52, 0.68) * pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 3.0) * 0.22;`)
+    .replace('#include <opaque_fragment>', `if (!gl_FrontFacing) outgoingLight = diffuseColor.rgb * vec3(0.8, 0.58, 0.55); // inside of a cut part: solid tissue, not a hollow shell
+#include <opaque_fragment>`);
 }
-function makeMaterial(sys, color) {
+function makeMaterial(sys, color, fibre = sys === 'muscular' && color === 0xa8392f && !PHONE) {
   let m;
   if (sys === 'skeletal' || sys === 'joints') m = new THREE.MeshStandardMaterial({ color, roughness: 0.82 }); // matte bone
   else if (sys === 'muscular') m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.5, clearcoat: 0.12, clearcoatRoughness: 0.6 });
   else m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.42, clearcoat: sys === 'nervous' ? 0.3 : 0.55, clearcoatRoughness: 0.28 }); // wet organs
-  if (sys === 'muscular' && color === 0xa8392f && !PHONE) m.defines = { FIBRE: '' }; // phones: skip fibre detail
+  if (fibre) m.defines = { FIBRE: '' }; // phones: skip fibre detail
   m.onBeforeCompile = surface;
   return m;
 }
@@ -84,10 +91,12 @@ function makeMaterial(sys, color) {
 // ---------- scene ----------
 const stage = $('stage');
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, PHONE ? 1.5 : 2));
+const PR = Math.min(devicePixelRatio, PHONE ? 1.5 : 2);
+renderer.setPixelRatio(PR);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
-renderer.shadowMap.enabled = !PHONE; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false; // shadows are worked out once the view settles, not every frame
 stage.appendChild(renderer.domElement);
 // front-to-back for see-through parts so stacked ghosts don't add up to solid white
 renderer.setTransparentSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || a.z - b.z || a.id - b.id);
@@ -101,8 +110,10 @@ const rim = new THREE.DirectionalLight(0x9fb8ff, 1.3); rim.position.set(-3, 1, -
 scene.add(new THREE.HemisphereLight(0xfff4e6, 0x20160f, 0.55));
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.dampingFactor = 0.08; controls.autoRotateSpeed = 0.6;
-let dirty = true; const redraw = () => { dirty = true; };
-controls.addEventListener('change', redraw);
+controls.zoomToCursor = true; // zoom heads to where you point or pinch, not the middle of the body
+let dirty = true, shadowStale = true, lastMove = 0; const redraw = () => { dirty = true; };
+const moved = () => { lastMove = performance.now(); shadowStale = true; if (PERF.fast && renderer.getPixelRatio() === PR && PR > 1) renderer.setPixelRatio(Math.max(1, PR * 0.6)); redraw(); }; // softer while moving
+controls.addEventListener('change', moved);
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; if (camera.view && camera.view.enabled) sheetOffset(true); camera.updateProjectionMatrix(); redraw(); }
 addEventListener('resize', resize); resize();
 
@@ -125,7 +136,7 @@ await Promise.all(FILES.map(file => loader.loadAsync(`models/${file}.glb`).then(
     o.material = makeMaterial(sys, color);
     o.castShadow = o.receiveShadow = true;
     o.userData.i = parts.length;
-    parts.push({ mesh: o, name, side, sys, path, color });
+    parts.push({ mesh: o, raw, name, side, sys, path, color });
   });
   scene.add(gltf.scene);
 }).catch(e => console.error('Failed to load', file, e)).finally(() => {
@@ -155,11 +166,50 @@ ring.rotation.x = Math.PI / 2; ring.position.set(center.x, world.min.y - H * 0.0
   g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
   const blob = new THREE.Mesh(new THREE.PlaneGeometry(H * 0.36, H * 0.26), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
   blob.rotation.x = -Math.PI / 2; blob.position.set(center.x, world.min.y - H * 0.0015, center.z); scene.add(blob); }
-key.castShadow = !PHONE;
+key.castShadow = PERF.shadows;
 Object.assign(key.shadow.camera, { left: -H * 0.62, right: H * 0.62, top: H * 0.62, bottom: -H * 0.62, near: H * 0.2, far: H * 8 });
 key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0004; key.shadow.normalBias = H * 0.0018; key.shadow.radius = 4;
 key.target.position.copy(center); scene.add(key.target);
 camera.near = H / 500; camera.far = H * 30; camera.updateProjectionMatrix();
+
+// ---------- merge pieces: plain solid parts draw in a few big batches instead of ~3,000 separate draws ----------
+// A part leaves its batch (its own mesh draws instead) while it is see-through, glowing, picked or moved.
+const batches = [];
+const matKind = p => (p.sys === 'skeletal' || p.sys === 'joints' ? 'bone' : p.sys === 'muscular' ? 'muscle' : p.sys === 'nervous' ? 'nerve' : 'organ') + (p.mesh.material.defines ? 'F' : '');
+function buildBatches() {
+  batches.forEach(b => { b.removeFromParent(); b.dispose(); }); batches.length = 0;
+  scene.updateMatrixWorld();
+  const groups = new Map();
+  parts.forEach(p => { p.bi = null; (groups.get(matKind(p)) || groups.set(matKind(p), []).get(matKind(p))).push(p); });
+  const I = new THREE.Matrix4();
+  for (const list of groups.values()) {
+    const geos = list.map(p => { const g = new THREE.BufferGeometry(), src = p.mesh.geometry;
+      g.setAttribute('position', src.attributes.position); g.setAttribute('normal', src.attributes.normal); g.setIndex(src.index);
+      if (p.mesh.matrixWorld.determinant() >= 0) return g;
+      // mirrored (left/right) part: a batch can't flip one instance, so bake the mirror in and turn its triangles round
+      const m = g.clone().applyMatrix4(p.mesh.matrixWorld), ix = m.index.array;
+      for (let k = 0; k < ix.length; k += 3) { const t = ix[k + 1]; ix[k + 1] = ix[k + 2]; ix[k + 2] = t; }
+      m.userData.baked = true; return m; });
+    const b = new THREE.BatchedMesh(list.length, geos.reduce((n, g) => n + g.attributes.position.count, 0), geos.reduce((n, g) => n + g.index.count, 0),
+      makeMaterial(list[0].sys, 0xffffff, !!list[0].mesh.material.defines));
+    b.castShadow = b.receiveShadow = true; b.frustumCulled = false;
+    list.forEach((p, k) => { const id = b.addInstance(b.addGeometry(geos[k])); b.setMatrixAt(id, geos[k].userData.baked ? I : p.mesh.matrixWorld); b.setColorAt(id, new THREE.Color(p.color)); p.bi = [b, id]; });
+    scene.add(b); batches.push(b);
+  }
+}
+buildBatches();
+// lift one part out of its batch (e.g. to glow it), or put it back
+function lift(p, on) {
+  if (!p.bi) return;
+  if (on && p.bi[0].getVisibleAt(p.bi[1])) { p.bi[0].setVisibleAt(p.bi[1], false); p.mesh.visible = true; p.lifted = true; }
+  else if (!on && p.lifted) { p.lifted = false; p.bi[0].setVisibleAt(p.bi[1], true); p.mesh.visible = false; }
+}
+// fast hover: build each part's search tree in the background, a few at a time
+function bvhQueue(list, delay = 0) {
+  let k = 0; const step = () => { const t = performance.now(); while (k < list.length && performance.now() - t < 10) { const g = list[k++].mesh.geometry; if (!g.boundsTree) g.computeBoundsTree(); } if (k < list.length) (window.requestIdleCallback || setTimeout)(step); };
+  setTimeout(step, delay);
+}
+bvhQueue(parts, 1200);
 
 // ---------- state ----------
 const st = new Uint8Array(parts.length); // 0 shown, 1 hidden, 2 see-through
@@ -187,8 +237,12 @@ function look(p, opacity, color, emissive = 0) {
   m.color.copy(color); m.opacity = opacity;
   if (m.transparent !== opacity < 0.99) { m.transparent = opacity < 0.99; m.needsUpdate = true; } // recompile: opaque shaders force alpha 1
   m.depthWrite = true; // with front-to-back sort, only the nearest ghost layer draws
+  m.side = planeAxis !== 'none' && opacity >= 0.99 ? THREE.DoubleSide : THREE.FrontSide; // cut open: show the cut face solid
   m.emissive.copy(HL).multiplyScalar(emissive);
-  p.mesh.visible = opacity > 0.001; p.mesh.renderOrder = opacity < 0.99 ? 2 : 0;
+  const batched = !!p.bi && PERF.merge && opacity >= 0.99 && !emissive && !p.off;
+  if (p.bi) { p.bi[0].setVisibleAt(p.bi[1], batched); if (batched) p.bi[0].setColorAt(p.bi[1], color); }
+  p.lifted = false;
+  p.mesh.visible = opacity > 0.001 && !batched; p.mesh.userData.shown = opacity > 0.001; p.mesh.renderOrder = opacity < 0.99 ? 2 : 0;
   p.mesh.castShadow = opacity >= 0.99;
 }
 function siblings() { // the rest of the picked part's group (or a picked group's neighbours, e.g. the other lobes) stays solid, in blue
@@ -200,23 +254,24 @@ function siblings() { // the rest of the picked part's group (or a picked group'
   return new Set(out.length > 300 ? [] : out); // shortcut: very large groups would paint half the body blue, so skip them
 }
 function apply() {
-  const S = new Set(sel), base = new THREE.Color(), B = siblings();
+  const S = new Set(sel), base = new THREE.Color(), B = siblings(), groupSel = !!selLabel || new Set(sel.map(i => parts[i].name)).size > 1;
+  batches.forEach(b => b.material.side = planeAxis !== 'none' ? THREE.DoubleSide : THREE.FrontSide);
   parts.forEach((p, i) => {
     base.setHex(p.color);
     let op = 1, col = base, pick = true;
     const focus = xray === 'xray' ? (p.sys === 'skeletal' || p.sys === 'joints') : xray === 'vessels' ? p.sys === 'cardiovascular' : xray === 'nerves' ? p.sys === 'nervous' : true;
     if (st[i] === 1) { op = offByDefault(p) ? 0 : ghost; col = GHOST; pick = false; } // skin layer / other sex: fully gone, not a ghost
-    else if (S.has(i)) col = WHITE;
+    else if (S.has(i)) col = groupSel ? base : WHITE; // a whole organ keeps its real colours; one part turns white
     else if (B.has(i)) col = SIB; // solid and clickable, so the next part is easy to reach
     else if (fadeRest && S.size) { op = 0.25; col = GHOST; } // faded but still clickable
     else if (!focus) { op = 0.12; col = GHOST; pick = false; }
-    else if (st[i] === 2) { op = 0.28; pick = false; }
+    else if (st[i] === 2) { op = 0.3; pick = false; base.lerp(GHOST, 0.35); } // lighter, so dark organs still read when see-through
     if (xray === 'xray' && focus && op === 1) col = WHITE;
-    look(p, op, col, S.has(i) ? 0.08 : 0);
+    look(p, op, col, S.has(i) ? (groupSel ? 0.05 : 0.08) : 0);
     p.mesh.userData.pick = pick && op > 0.2 || (fadeRest && st[i] !== 1 && op > 0.2) || B.has(i);
   });
-  hovered = null; outline.removeFromParent();
-  refreshTree(); updUndo(); redraw();
+  hovered = null; outline.removeFromParent(); previewing = [];
+  shadowStale = true; refreshTree(); updUndo(); showExtras(); redraw();
 }
 
 // ---------- systems panel ----------
@@ -275,11 +330,11 @@ function leavesOnOpen(wrap, idx) {
   wrap.querySelector('.chevb').addEventListener('click', open);
 }
 let previewing = [];
-const emissiveOf = i => sel.includes(i) ? 0.08 : 0;
+const emissiveOf = i => sel.includes(i) ? (selLabel ? 0.05 : 0.08) : 0;
 function preview(idx) { // glow parts while the pointer is over their name
-  previewing.forEach(i => parts[i].mesh.material.emissive.copy(HL).multiplyScalar(emissiveOf(i)));
+  previewing.forEach(i => { parts[i].mesh.material.emissive.copy(HL).multiplyScalar(emissiveOf(i)); lift(parts[i], false); });
   previewing = idx || [];
-  previewing.forEach(i => parts[i].mesh.material.emissive.copy(HL).multiplyScalar(0.45));
+  previewing.forEach(i => { lift(parts[i], true); parts[i].mesh.material.emissive.copy(HL).multiplyScalar(0.45); });
   redraw();
 }
 function refreshTree() {
@@ -294,7 +349,7 @@ function soloIdx(idx) { commit(); st.fill(1); idx.forEach(i => st[i] = 0); fadeR
 $('lodGroups').onclick = () => { lod = 'groups'; $('lodGroups').classList.add('on'); $('lodParts').classList.remove('on'); };
 $('lodParts').onclick = () => { lod = 'parts'; $('lodParts').classList.add('on'); $('lodGroups').classList.remove('on'); };
 $('showAll').onclick = () => { commit(); defaults(); apply(); };
-function resetAll() { commit(); defaults(); setXray('normal'); setPlane('none'); deselect(); apply(); frame(); }
+function resetAll() { exitDeep(); commit(); defaults(); setXray('normal'); setPlane('none'); deselect(); apply(); frame(); }
 document.querySelectorAll('[data-sex]').forEach(b => b.onclick = () => setSex(b.dataset.sex));
 $('reset').onclick = resetAll;
 function toggleLeft(force) { const on = $('left').classList.toggle('show', force); $('toggleLeft').classList.toggle('on', on); $('toggleLeft').setAttribute('aria-expanded', on); }
@@ -309,19 +364,32 @@ const STARTS = {
   heart: () => soloGroup(idxWhere(p => p.sys === 'cardiovascular' && p.path.includes('Heart')), 'Heart'),
   brain: () => soloGroup(idxWhere(p => p.path.includes('Brain')), 'Brain'),
   lungs: () => soloGroup(idxWhere(p => p.path.includes('Lungs')), 'Lungs'),
+  reproductive: () => soloIdx(idxWhere(p => p.sys === (sex === 'male' ? 'reproductive' : 'female'))),
+  nervous: () => soloIdx(idxWhere(p => p.sys === 'nervous')),
+  endocrine: () => soloIdx(idxWhere(p => p.sys === 'endocrine')),
+  urinary: () => soloIdx(idxWhere(p => p.sys === 'urinary')),
 };
 function soloGroup(idx, name) { soloIdx(idx); select(idx, name); }
 document.querySelectorAll('[data-start]').forEach(b => b.onclick = () => { deselect(); STARTS[b.dataset.start](); });
 
 // ---------- picking + hover outline ----------
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), tip = $('tip');
-function pickAt(e) {
+function pickHit(e) {
   ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  const hits = ray.intersectObjects(parts.map(p => p.mesh).filter(m => m.visible && m.userData.pick), false);
+  ray.firstHitOnly = !renderer.clippingPlanes.length; // with a cut, a part's nearest hit may be on the removed side
+  const hits = ray.intersectObjects(parts.map(p => p.mesh).filter(m => m.userData.shown && m.userData.pick), false);
   // respect the section cut: skip hits on the removed side
-  const hit = hits.find(h => !renderer.clippingPlanes.length || renderer.clippingPlanes[0].distanceToPoint(h.point) >= 0);
-  return hit ? parts[hit.object.userData.i] : null;
+  return hits.find(h => !renderer.clippingPlanes.length || renderer.clippingPlanes[0].distanceToPoint(h.point) >= 0);
+}
+const pickAt = e => { const h = pickHit(e); return h ? parts[h.object.userData.i] : null; };
+// double-click / double-tap a spot: the camera now turns around that spot, and moves a little closer
+let pivotAt = 0; const pivotPos = new THREE.Vector3();
+function setPivot(e) {
+  const h = pickHit(e); if (!h) return false;
+  const d = camera.position.distanceTo(controls.target);
+  flyTo(h.point.clone(), h.point.clone().add(camera.position.clone().sub(controls.target).setLength(Math.max(d * 0.6, H * 0.06))));
+  pivotPos.copy(h.point); pivotAt = performance.now(); return true;
 }
 // thin glowing outline: the hovered mesh's back faces pushed out along their normals
 const outline = new THREE.Mesh(undefined, new THREE.ShaderMaterial({
@@ -341,16 +409,20 @@ outline.renderOrder = 3;
 let hovered = null;
 function setHover(p) {
   if (p === hovered) return;
-  if (hovered) hovered.mesh.material.emissive.copy(HL).multiplyScalar(emissiveOf(hovered.mesh.userData.i));
+  if (hovered) { hovered.mesh.material.emissive.copy(HL).multiplyScalar(emissiveOf(hovered.mesh.userData.i)); lift(hovered, false); }
   hovered = p;
   if (!p) { outline.removeFromParent(); redraw(); return; }
+  lift(p, true);
   if (!sel.includes(p.mesh.userData.i)) p.mesh.material.emissive.copy(HL).multiplyScalar(0.12); // soft glow, visible even where the outline is hidden
   outline.geometry = p.mesh.geometry; p.mesh.add(outline); redraw();
 }
 const groupMode = p => lod === 'groups' && BLOCK_SYSTEMS.has(p.sys) && p.path.length;
 const groupLabel = p => p.path[p.path.length - 1];
 const label = p => groupMode(p) ? groupLabel(p) : (COMMON[p.name.toLowerCase()] || p.name) + (p.side ? ` (${p.side.toLowerCase()})` : '');
-renderer.domElement.addEventListener('pointermove', e => {
+let moveEv = null; // hover picking runs at most once per frame
+renderer.domElement.addEventListener('pointermove', e => { if (!moveEv) requestAnimationFrame(hoverTick); moveEv = e; });
+function hoverTick() {
+  const e = moveEv; moveEv = null;
   if (e.buttons) { tip.style.display = 'none'; return; }
   const p = pickAt(e);
   renderer.domElement.style.cursor = p ? 'pointer' : 'grab';
@@ -358,7 +430,7 @@ renderer.domElement.addEventListener('pointermove', e => {
   if (!p) { tip.style.display = 'none'; return; }
   tip.textContent = label(p); tip.style.display = 'block';
   tip.style.left = e.clientX + 16 + 'px'; tip.style.top = e.clientY + 14 + 'px';
-});
+}
 renderer.domElement.addEventListener('pointerleave', () => { tip.style.display = 'none'; setHover(null); });
 let down = null, clickTimer = null, lastTap = null;
 renderer.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY, performance.now()]);
@@ -371,14 +443,13 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (touch) { // phones get no dblclick event: double-tap zooms to the part (or back to the whole body)
     const now = performance.now(), dbl = lastTap && now - lastTap[0] < 320 && Math.hypot(e.clientX - lastTap[1], e.clientY - lastTap[2]) < 40;
     lastTap = dbl ? null : [now, e.clientX, e.clientY];
-    if (dbl) { if (p) { selectPart(p); frame(sel, true); } else frame(); return; }
+    if (dbl) { if (!setPivot(e)) frame(); return; }
   }
   clickTimer = setTimeout(() => p ? selectPart(p, touch) : null, 220); // wait to see if it's a double-click
 });
 renderer.domElement.addEventListener('dblclick', e => {
   clearTimeout(clickTimer);
-  const p = pickAt(e);
-  if (p) { selectPart(p); togglePin(); } else frame();
+  if (!setPivot(e)) frame();
 });
 function selectPart(p, touch) {
   fadeRest = true;
@@ -399,7 +470,8 @@ function select(idx, groupName, fromTree) {
 }
 // phones: the info card covers the bottom half, so draw the 3D view higher while it is open
 function sheetOffset(on) {
-  if (on && innerWidth <= 860 && innerHeight > 500) camera.setViewOffset(innerWidth, innerHeight, 0, innerHeight * 0.24, innerWidth, innerHeight);
+  // in-depth view: panels top and bottom, so the organ sits a little below centre instead
+  if (on && innerWidth <= 860 && innerHeight > 500) camera.setViewOffset(innerWidth, innerHeight, 0, innerHeight * (document.body.classList.contains('deep') ? -0.04 : 0.24), innerWidth, innerHeight);
   else camera.clearViewOffset();
   redraw();
 }
@@ -425,6 +497,8 @@ function showCard() {
   $('cSide').hidden = !side; $('cSide').textContent = side ? p.side + ' side' : '';
   if (!single) { $('cSide').hidden = false; $('cSide').textContent = sel.length + ' parts'; }
   $('card').classList.add('show'); document.body.classList.add('card-open'); $('starters').classList.add('gone'); sheetOffset(true);
+  const mk = microKind(p); $('microBtn').hidden = !mk; if (mk) $('microBtn').lastChild.textContent = MICRO_LABEL[mk];
+  $('deepBtn').lastChild.textContent = deep ? 'Leave in-depth view' : 'In-depth view';
   renderBody(title);
 }
 function renderBody(title) {
@@ -432,14 +506,19 @@ function renderBody(title) {
   const body = $('cBody');
   let h = factsHtml(title);
   const p = parts[sel[0]], keys = [title, ...p.path.slice().reverse()].map(k => k.toLowerCase());
-  const dk = DESCR && keys.find(k => DESCR[k]), d = dk && DESCR[dk];
-  if (d && dk !== title.toLowerCase()) h += `<p class="muted">About the ${esc(short(p.path.find(x => x.toLowerCase() === dk)).toLowerCase())}:</p>`;
-  h += nearbyHtml();
+  let dk = DESCR && keys.find(k => DESCR[k]), d = dk && DESCR[dk], gen = '';
+  if (typeof d === 'string' && d.startsWith('@about:')) { gen = d.slice(7); d = DESCR[gen]; }
+  if (d && gen) h += `<p class="muted">About ${esc(gen)} (general):</p>`;
+  else if (d && dk !== title.toLowerCase()) h += `<p class="muted">About the ${esc(short(p.path.find(x => x.toLowerCase() === dk)).toLowerCase())}:</p>`;
+  h += extrasHtml() + nearbyHtml();
   if (d) h += descrHtml(d);
   else if (!DESCR) { h += '<p class="muted">Loading description…</p>'; loadDescr().then(() => { if (sel.length) renderBody(title); }); }
   else if (!h) h = '<p class="muted">No description for this part yet.</p>';
   body.innerHTML = h; body.scrollTop = 0;
   body.querySelectorAll('[data-near]').forEach(b => b.onclick = () => goName(b.dataset.near));
+  body.querySelectorAll('[data-lm]').forEach(b => b.onclick = () => { const l = boneLms()[b.dataset.lm], pt = new THREE.Vector3(l[3], l[4], l[5]);
+    flyTo(pt.clone(), pt.clone().add(camera.position.clone().sub(controls.target).setLength(H * 0.22))); flashTag('lm' + b.dataset.lm); });
+  const ab = $('attachBtn'); if (ab) ab.onclick = () => { showAttach = !showAttach; apply(); renderBody(title); };
   const more = $('moreBtn');
   if (more) { if (!$('moreText').textContent.trim()) more.remove(); else more.onclick = () => { const open = $('moreText').hidden; $('moreText').hidden = !open; more.textContent = open ? 'Show less' : 'Show more'; more.setAttribute('aria-expanded', open); }; }
 }
@@ -486,6 +565,7 @@ function descrHtml(t) {
 
 // ---------- actions ----------
 const ACTIONS = {
+  deep() { deep ? exitDeep() : enterDeep(); },
   isolate() { if (!sel.length) return; commit(); st.fill(1); sel.forEach(i => st[i] = 0); fadeRest = false; apply(); frame(sel); },
   hide() { if (!sel.length) return; commit(); sel.forEach(i => st[i] = 1); deselect(); },
   see() { if (!sel.length) return; commit(); const on = sel.some(i => st[i] !== 2); sel.forEach(i => st[i] = on ? 2 : 0); apply(); },
@@ -510,7 +590,7 @@ addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); return; }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key.toLowerCase() === 's') { e.preventDefault(); toggleLeft(); return; }
-  const map = { i: 'isolate', h: 'hide', t: 'see', f: 'fade', c: 'center', p: 'pin', r: 'reveal', l: 'inside', escape: 'close' };
+  const map = { i: 'isolate', h: 'hide', t: 'see', f: 'fade', c: 'center', p: 'pin', r: 'reveal', l: 'inside', d: 'deep', escape: 'close' };
   const a = map[e.key.toLowerCase()]; if (a) { e.preventDefault(); ACTIONS[a](); }
   if (e.key === '?') $('help').classList.add('show');
 });
@@ -536,11 +616,11 @@ camera.position.set(center.x, center.y, center.z + H * 2.2); controls.target.cop
 
 // ---------- tools: section + x-ray ----------
 const plane = new THREE.Plane(); let planeAxis = 'none', planeFlip = 1;
-const toolsOn = () => $('toolsBtn').classList.toggle('on', planeAxis !== 'none' || xray !== 'normal');
+const toolsOn = () => $('toolsBtn').classList.toggle('on', planeAxis !== 'none' || xray !== 'normal' || guideOn.size > 0);
 function setPlane(axis) {
-  planeAxis = axis;
+  const was = planeAxis; planeAxis = axis;
   document.querySelectorAll('[data-plane]').forEach(b => b.classList.toggle('on', b.dataset.plane === axis));
-  updatePlane();
+  updatePlane(); if ((was === 'none') !== (axis === 'none')) apply(); // cut faces need double-sided parts
 }
 function updatePlane() {
   if (planeAxis === 'none') renderer.clippingPlanes = [];
@@ -564,7 +644,7 @@ document.querySelectorAll('[data-xray]').forEach(b => b.onclick = () => setXray(
 $('ghost').oninput = e => { ghost = e.target.value / 100; apply(); };
 
 // ---------- popovers ----------
-const POPS = [['viewsBtn', 'viewsPop'], ['toolsBtn', 'toolsPop']];
+const POPS = [['viewsBtn', 'viewsPop'], ['toolsBtn', 'toolsPop'], ['perfBtn', 'perfPop'], ['dlBtn', 'dlPop']];
 function closePops(except) { POPS.forEach(([, p]) => p !== except && $(p).classList.remove('show')); }
 POPS.forEach(([b, p]) => $(b).addEventListener('click', e => { e.stopPropagation(); closePops(p); $(p).classList.toggle('show'); }));
 document.querySelectorAll('.pop').forEach(p => p.addEventListener('click', e => e.stopPropagation()));
@@ -592,6 +672,8 @@ function toScreen(pos, el, disp) {
 }
 function placeLabels() {
   pins.forEach(({ el, pos }) => toScreen(pos, el, 'flex'));
+  tags.forEach(t => toScreen(typeof t.pos === 'function' ? t.pos() : t.pos, t.el, 'block'));
+  toScreen(pivotPos, $('pivotDot'), performance.now() - pivotAt < 1200 ? 'block' : 'none');
   if (!sel.length) { callout.style.display = 'none'; calloutFor = null; return; }
   const k = sel.join(',');
   if (calloutFor !== k) { calloutFor = k; calloutPos = boxCenter(sel); callout.querySelector('span').textContent = $('cName').textContent; }
@@ -679,30 +761,92 @@ const TOUR = PHONE ? [ // phones: three short touch steps
   { t: 'Click any part', x: 'Point at a part to see its name. Click it to read what it does.' },
   { sel: '#reset', t: 'Lost? Reset', x: 'This button always takes you back to the start.' },
 ];
-let tourStep = -1;
-function tourShow(n) {
+// ---------- full guide (graduation-cap button): every button and mode, chapter by chapter ----------
+const tap = PHONE ? 'tap' : 'click', Tap = PHONE ? 'Tap' : 'Click';
+const GUIDE = [
+  { c: 'Getting around', t: 'The full guide', x: `This walks you through every button and mode. Use Next and Back, or Skip to leave at any time. Reopen it from the graduation-cap button at the top right.` },
+  { t: 'Turn the body', x: PHONE ? 'Drag one finger to turn the body. When you leave it alone it spins slowly (turn that off in More tools).' : 'Drag with the mouse to turn the body. When you leave it alone it spins slowly (turn that off in More tools).', run: () => { deselect(); closePops(); } },
+  { t: 'Zoom where you point', x: PHONE ? 'Pinch to zoom. It zooms toward the spot between your fingers, so you can go straight to the top of the brain.' : 'Scroll to zoom. It zooms toward the spot under your pointer, so you can go straight to the top of the brain.' },
+  { t: 'Turn around any spot', x: `Double-${tap} any spot on the body. The camera moves a little closer and turns around that spot from then on.` },
+  { t: 'Slide the view', x: PHONE ? 'Drag with two fingers to slide the view without turning it. Or switch on Slide mode here, so one finger slides.' : 'Right-drag or Shift-drag to slide the view without turning it. Or switch on Slide mode here, so a normal drag slides.', sel: '#slideBtn', run: () => $('viewsPop').classList.add('show') },
+  { t: 'Views', x: 'Jump to the front, back, sides, top or bottom.', sel: '#viewsBtn' },
+  { t: 'Reset view', x: `Lost? This puts everything back the way it started. Double-${tap}ping empty space zooms back out too.`, sel: '#reset', run: () => closePops() },
+  { c: 'Picking parts', t: 'Names and picking', x: `Point at any part to see its name. ${Tap} it to pick it and open its info card.` },
+  { t: 'White and blue', x: 'A single part you pick turns white, and the rest of its group turns blue so you can see what it belongs to. Picking a whole organ keeps its real colours.', run: () => goName('Left ventricle') },
+  { t: 'Whole groups or single parts', x: 'Choose what a click picks: whole groups of vessels and nerves, or single parts.', sel: '#lodGroups', run: () => { deselect(); toggleLeft(true); } },
+  { c: 'The info card', t: 'About the part', x: 'The card shows the name, its everyday name, what it does and a description. For muscles it also shows where they start, where they attach and which nerve runs them.', sel: '#cName', run: () => { toggleLeft(false); goName('Left ventricle'); } },
+  { t: 'Where it sits', x: `This path shows where the part sits in the body. ${Tap} any level to pick that whole group.`, sel: '#cCrumbs' },
+  { t: 'Actions', x: 'Show only, Hide, See-through, Fade others, Zoom to, Pin label, Show all, and Look inside, which cuts the part open on the side you are looking from. Keys: I, H, T, F, C, P, R, L.', sel: '.actions' },
+  { t: 'In-depth view and close-ups', x: 'In-depth view opens the whole organ on its own (more on it below). For skin, muscles and nerves, a close-up button opens a microscope view.', sel: '#deepBtn' },
+  { t: 'Nearby parts', x: `Scroll the card for nearby parts (${tap} one to jump to it) and the full description.`, sel: '#cBody' },
+  { c: 'Body systems', t: 'Systems panel', x: 'Turn whole systems on or off here.', sel: '#toggleLeft', run: () => { deselect(); toggleLeft(true); } },
+  { t: 'Eye, target and parts list', x: 'The eye shows or hides a system or group. The target shows only that one. The arrow opens it to list every part; pointing at a name makes that part glow.', sel: '#tree' },
+  { t: 'Show everything', x: 'Brings back every part you hid.', sel: '#showAll' },
+  { c: 'Quick start', t: 'Jump to a system', x: 'One tap shows only that system: skeleton, muscles, heart, brain, lungs, digestion, reproductive (male or female), nerves, hormone glands, or kidneys and bladder.', sel: '#starters', run: () => toggleLeft(false) },
+  { c: 'Search', t: 'Find any part', x: 'Type a name in everyday words or Latin, like "collarbone", "mitral" or "femur". Picking a result flies to it and brings it back if it was hidden.', sel: '#searchWrap' },
+  { c: 'Male and female', t: 'Body switch', x: 'Blue shows the male reproductive organs; pink shows the female ones (uterus, ovaries, uterine tubes, vagina and breasts).', sel: '.sex' },
+  { c: 'Performance', t: 'Speed settings', x: 'Open this if the body feels slow. Performance mode sets everything for speed in one tap. Or switch each one: shadows, faster rendering (a little softer while it moves), merge pieces (draws the body in big batches) and High detail muscles.', sel: '#perfBtn', run: () => { closePops(); $('perfPop').classList.add('show'); } },
+  { c: 'More tools', t: 'Cut the body', x: 'Slice the whole body left/right, front/back or top/bottom, and slide where the cut is. Cut faces look like solid tissue.', sel: '#toolsBtn', run: () => { closePops(); $('toolsPop').classList.add('show'); } },
+  { t: 'See inside', x: 'X-ray shows only the bones, vessels or nerves, with everything else as a faint outline.', sel: '#toolsBtn' },
+  { t: 'Guides', x: 'Show the body planes, chest reference lines, direction words (cranial, distal, palmar…) and movement arrows (abduction, flexion…).', sel: '#toolsBtn' },
+  { t: 'Close-ups', x: 'Microscope views: the layers of the skin, a muscle fibre down to the sarcomere, and the nerve-muscle junction, with animations.', sel: '#toolsBtn' },
+  { c: 'In-depth view', t: 'One organ on its own', x: 'Here is the heart on its own, with every part labelled.', sel: '#deep', run: () => { closePops(); goName('Left ventricle'); enterDeep(); } },
+  { t: 'Pull apart', x: 'Drag this to pull the parts away from each other, so inner parts like the valves and papillary muscles show.', sel: '#deepEx' },
+  { t: 'Peel layers', x: 'Plus takes off the outermost part, one layer at a time. Minus puts it back.', sel: '#peelMore' },
+  { t: 'Tour', x: 'Steps through every part, one at a time, with its info card.', sel: '#tourNextP' },
+  { t: 'Labels and blood flow', x: `Name labels on every part (${tap} one to go to it). Blood flow shows blood moving through the heart: blue on its way to the lungs, red on its way to the body.`, sel: '#flowBtn' },
+  { t: 'Leave', x: 'This takes you back to the whole body. The D key opens and closes it too.', sel: '#deepClose' },
+  { c: 'Muscles and bones', t: 'Where a muscle attaches', x: 'Pick a muscle: red patches on the bones show where it starts (origin), blue where it attaches (insertion).', run: () => { exitDeep(); goName('Acromial part of deltoid muscle'); } },
+  { t: 'Bony landmarks', x: 'Pick a bone to see its named bumps, ridges and holes as gold dots. They are listed in its card too.', run: () => goName('Scapula') },
+  { c: 'App and help', t: 'Get the app', x: 'The red button installs this on your phone or computer, with steps for each. It then works offline and updates itself.', sel: '#dlBtn', run: () => { deselect(); resetAll(); } },
+  { t: 'Undo', x: 'Undo and redo any change (Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z).', sel: '#undo' },
+  { t: 'Help', x: 'Shortcuts and credits live here. That is everything. Enjoy exploring!', sel: '#helpBtn' },
+];
+let tourStep = -1, tourList = TOUR;
+function tourShow(n, list) {
+  if (list) tourList = list;
   document.querySelectorAll('.tour-hl').forEach(e => e.classList.remove('tour-hl'));
   document.querySelectorAll('.tour-raise').forEach(e => { e.classList.remove('tour-raise'); e.style.zIndex = ''; });
   tourStep = n;
-  if (n < 0 || n >= TOUR.length) { $('tour').style.display = $('tourDim').style.display = 'none'; tourStep = -1; localStorage.setItem('anatomyTour', '1'); idleAt = performance.now(); return; }
-  const s = TOUR[n], box = $('tour');
-  $('tourTitle').textContent = s.t; $('tourText').textContent = s.x;
-  $('tourDots').innerHTML = TOUR.map((_, i) => `<i class="${i === n ? 'on' : ''}"></i>`).join('');
-  $('tourNext').textContent = n === TOUR.length - 1 ? 'Done' : 'Next';
-  box.style.display = 'block'; $('tourDim').style.display = 'block';
-  const bw = box.offsetWidth, bh = box.offsetHeight;
-  let x = (innerWidth - bw) / 2, y = (innerHeight - bh) / 2;
-  if (s.sel) {
-    const el = document.querySelector(s.sel), r = el.getBoundingClientRect(), holder = el.closest('#top, #bar, #starters') || el;
-    el.classList.add('tour-hl'); holder.classList.add('tour-raise'); holder.style.zIndex = 17;
-    x = Math.min(Math.max(16, r.left + r.width / 2 - bw / 2), innerWidth - bw - 16);
-    y = r.top > innerHeight / 2 ? r.top - bh - 16 : r.bottom + 16;
+  if (n < 0 || n >= tourList.length) {
+    $('tour').style.display = $('tourDim').style.display = 'none'; tourStep = -1;
+    if (tourList === TOUR) localStorage.setItem('anatomyTour', '1'); else closePops();
+    tourList = TOUR; idleAt = performance.now(); return;
   }
-  box.style.left = x + 'px'; box.style.top = y + 'px';
+  const s = tourList[n], box = $('tour'), chap = tourList.slice(0, n + 1).reverse().find(x => x.c);
+  if (s.run) s.run();
+  $('tourChap').textContent = tourList === TOUR ? '' : chap ? chap.c : '';
+  $('tourTitle').textContent = s.t; $('tourText').textContent = s.x;
+  $('tourDots').innerHTML = tourList.length > 8 ? `<span>${n + 1} / ${tourList.length}</span>` : tourList.map((_, i) => `<i class="${i === n ? 'on' : ''}"></i>`).join('');
+  $('tourNext').textContent = n === tourList.length - 1 ? 'Done' : 'Next';
+  $('tourBack').hidden = n === 0;
+  box.style.display = 'block'; $('tourDim').style.display = 'block';
+  const place = () => {
+    if (tourStep !== n) return;
+    const bw = box.offsetWidth, bh = box.offsetHeight, el = s.sel && document.querySelector(s.sel), r = el && el.getBoundingClientRect();
+    let x = (innerWidth - bw) / 2, y = (innerHeight - bh) / 2;
+    if (r && r.width) {
+      const holder = el.closest('#top, #bar, #starters, #card, #left, #deep') || el;
+      el.classList.add('tour-hl'); holder.classList.add('tour-raise'); holder.style.zIndex = 17;
+      x = Math.min(Math.max(16, r.left + r.width / 2 - bw / 2), innerWidth - bw - 16);
+      y = r.top > innerHeight / 2 ? r.top - bh - 16 : r.bottom + 16;
+      y = Math.min(Math.max(12, y), innerHeight - bh - 12);
+    }
+    box.style.left = x + 'px'; box.style.top = y + 'px';
+  };
+  place(); if (s.run) setTimeout(place, 450); // panels slide in first
 }
 $('tourNext').onclick = () => tourShow(tourStep + 1);
+$('tourBack').onclick = () => tourShow(tourStep - 1);
 $('tourSkip').onclick = () => tourShow(-1);
-$('tourAgain').onclick = () => { $('help').classList.remove('show'); deselect(); tourShow(0); };
+$('tourAgain').onclick = () => { $('help').classList.remove('show'); deselect(); tourShow(0, TOUR); };
+// chapter menu
+$('guideList').innerHTML = GUIDE.map((s, i) => s.c ? `<button data-g="${i}">${esc(s.c)}</button>` : '').join('');
+$('guideList').querySelectorAll('[data-g]').forEach(b => b.onclick = () => { $('guideMenu').classList.remove('show'); tourShow(+b.dataset.g, GUIDE); });
+$('guideBtn').onclick = () => $('guideMenu').classList.add('show');
+$('guideStart').onclick = () => { $('guideMenu').classList.remove('show'); tourShow(0, GUIDE); };
+$('guideClose').onclick = () => $('guideMenu').classList.remove('show');
+$('guideMenu').onclick = e => { if (e.target.id === 'guideMenu') $('guideClose').click(); };
 
 // ---------- phone helpers ----------
 // press and hold a toolbar button to see its name
@@ -744,6 +888,272 @@ const stopSpin = () => { idleAt = performance.now(); if (controls.autoRotate) co
 $('spinBtn').classList.toggle('on', spinAllowed);
 $('spinBtn').onclick = () => { spinAllowed = !spinAllowed; localStorage.setItem('anatomySpin', spinAllowed ? '1' : '0'); $('spinBtn').classList.toggle('on', spinAllowed); stopSpin(); };
 
+// ---------- floating name tags (in-depth labels, guides, bone landmarks) ----------
+const tags = new Map(); // key -> {el, pos: Vector3 or () => Vector3, group}
+function setTags(group, list) { // list: [key, text, pos, class, onclick]
+  for (const [k, t] of tags) if (t.group === group) { t.el.remove(); tags.delete(k); }
+  for (const [k, text, pos, cls, onclick] of list) {
+    const el = document.createElement(onclick ? 'button' : 'div'); el.className = 'tag ' + (cls || ''); el.textContent = text;
+    if (onclick) el.onclick = onclick;
+    $('tags').appendChild(el); tags.set(group + k, { el, pos, group });
+  }
+  redraw();
+}
+function flashTag(k) { const t = tags.get(k); if (t) { t.el.classList.remove('flash'); void t.el.offsetWidth; t.el.classList.add('flash'); } }
+
+// ---------- muscle attachments: origin (red) and insertion (blue) patches on the bones, Z-Anatomy ----------
+let patches = null, patchesLoading = null, showAttach = true;
+const norm = s => s.toLowerCase().replace(/[()]/g, '').replace(/ muscle$/, '').trim();
+function loadPatches() {
+  return patchesLoading ||= loader.loadAsync('models/insertions.glb').then(g => {
+    const mat = c => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.92, depthTest: false });
+    const mats = { origin: mat(0xff5a4e), insertion: mat(0x4d9bff) }, json = g.parser.json;
+    patches = [];
+    g.scene.traverse(o => {
+      if (!o.isMesh) return;
+      const a = g.parser.associations.get(o), node = a && a.nodes !== undefined ? json.nodes[a.nodes] : {}, ex = node.extras || {};
+      o.material = mats[ex.zkind] || mats.origin; o.renderOrder = 6; o.visible = false; o.raycast = () => {}; // drawn over the bones, never picked
+      patches.push({ mesh: o, muscle: norm(ex.zmuscle || ''), side: (/([lr])$/.exec(o.name) || [])[1] || '' }); // name ends ol/or/el/er: left or right
+    });
+    scene.add(g.scene);
+  }).catch(() => patches = []);
+}
+function musclePatches(all) {
+  if (!patches || !sel.length || (!showAttach && !all)) return [];
+  const ps = sel.map(i => parts[i]).filter(p => p.sys === 'muscular');
+  if (!ps.length || ps.length > 12) return [];
+  const keys = new Set(ps.flatMap(p => [p.name, ...p.path].map(norm))), sides = new Set(ps.map(p => p.side ? p.side[0].toLowerCase() : ''));
+  return patches.filter(q => q.muscle && (keys.has(q.muscle) || ps.some(p => norm(p.name).includes(q.muscle))) && (sides.has('') || sides.has(q.side)));
+}
+// ---------- bony landmarks (Z-Anatomy label points, both sides) ----------
+let LMS = null, lmLoading = null, lmFor = '';
+function loadLms() { return lmLoading ||= fetch('landmarks.json').then(r => r.json()).then(d => LMS = d).catch(() => LMS = []); }
+function boneLms() {
+  if (!LMS || sel.length !== 1 || selLabel) return [];
+  const p = parts[sel[0]], sd = p.side ? p.side[0].toLowerCase() : '';
+  return p.sys === 'skeletal' ? LMS.filter(l => l[1] === p.name && (!sd || l[2] === sd)) : [];
+}
+// called by apply(): attachments + landmarks follow the selection
+function showExtras() {
+  const muscle = sel.some(i => parts[i].sys === 'muscular'), bone = sel.length === 1 && parts[sel[0]].sys === 'skeletal';
+  if (patches) { const on = new Set(musclePatches()); patches.forEach(q => q.mesh.visible = on.has(q)); }
+  else if (muscle) loadPatches().then(() => { apply(); if (sel.length) showCard(); });
+  if (bone && !LMS) loadLms().then(() => { lmFor = ''; showExtras(); if (sel.length) showCard(); });
+  const L = boneLms(), k = L.length ? sel[0] + '' : '';
+  if (k !== lmFor) { lmFor = k; setTags('lm', L.map((l, j) => [j, l[0], new THREE.Vector3(l[3], l[4], l[5]), 'lm'])); }
+}
+function extrasHtml() {
+  const p = parts[sel[0]];
+  if (p.sys === 'muscular' && musclePatches(true).length) return `<p class="attach"><i class="o"></i>Origin (start) <i class="e"></i>Insertion (end), marked on the bones <button id="attachBtn">${showAttach ? 'Hide' : 'Show'}</button></p>`;
+  const L = boneLms();
+  return L.length ? `<h4>Bony landmarks (gold dots)</h4><div class="near">${L.map((l, j) => `<button data-lm="${j}">${esc(l[0])}</button>`).join('')}</div>` : '';
+}
+
+// ---------- guides: body planes, reference lines, direction words, movement arrows (Z-Anatomy) ----------
+let guides = null; const guideOn = new Set();
+const GUIDE_COLOR = { plane: 0xe8b95a, line: 0x5fd4ff, direction: 0xf5d68f, movement: 0x7ee08a };
+async function toggleGuide(kind) {
+  if (!guides) {
+    guides = [];
+    try {
+      const g = await loader.loadAsync('models/guides.glb'), json = g.parser.json;
+      g.scene.traverse(o => {
+        if (!o.isMesh) return;
+        const a = g.parser.associations.get(o), node = a && a.nodes !== undefined ? json.nodes[a.nodes] : {}, k = (node.extras || {}).zkind || 'line';
+        o.material = new THREE.MeshBasicMaterial({ color: GUIDE_COLOR[k], transparent: true, opacity: k === 'plane' ? 0.13 : 0.95, side: THREE.DoubleSide, depthWrite: false, depthTest: k === 'plane' });
+        o.renderOrder = 7; o.visible = false; o.raycast = () => {};
+        guides.push({ mesh: o, kind: k, name: (node.name || o.name).replace(/\.[lr]$/, '') });
+      });
+      scene.add(g.scene); g.scene.updateMatrixWorld();
+    } catch (e) { console.error('guides', e); }
+  }
+  guideOn.has(kind) ? guideOn.delete(kind) : guideOn.add(kind);
+  document.querySelectorAll('[data-guide]').forEach(b => b.classList.toggle('on', guideOn.has(b.dataset.guide)));
+  guides.forEach(q => q.mesh.visible = guideOn.has(q.kind));
+  const seen = new Set();
+  setTags('guide', guides.filter(q => guideOn.has(q.kind) && !seen.has(q.name) && seen.add(q.name))
+    .map((q, k) => [k, q.name, new THREE.Box3().setFromObject(q.mesh).getCenter(new THREE.Vector3()), 'g-' + q.kind]));
+  toolsOn();
+}
+document.querySelectorAll('[data-guide]').forEach(b => b.onclick = () => toggleGuide(b.dataset.guide));
+
+// ---------- in-depth view: one organ on its own, pulled apart, peeled, toured, labelled, with blood flow ----------
+let deep = null;
+function organOf() { // the selected group, or the smallest group around the part with enough parts to explore
+  if (selLabel || sel.length > 2) return [sel, selLabel || 'Selection'];
+  const p = parts[sel[0]];
+  for (let k = p.path.length; k > 0; k--) {
+    const up = p.path.slice(0, k), idx = idxWhere(q => q.sys === p.sys && up.every((x, j) => q.path[j] === x));
+    if (idx.length >= 6 && idx.length <= 600) return [idx, up[k - 1]];
+  }
+  return [idxWhere(q => q.sys === p.sys && q.group === p.group), p.path.at(-1) || p.name];
+}
+const peeled = n => deep.names.indexOf(n) < deep.peel;
+const offOf = i => centerOf(parts[i]).clone().sub(deep.c).multiplyScalar(deep.ex * 1.6);
+function enterDeep() {
+  if (!sel.length) return;
+  if (deep) exitDeep();
+  const [idx, name] = organOf(), c = boxCenter(idx);
+  const reach = i => { const b = new THREE.Box3().setFromObject(parts[i].mesh); centerOf(parts[i]); // cache centres before anything moves
+    return Math.hypot(...['x', 'y', 'z'].map(a => Math.max(Math.abs(b.min[a] - c[a]), Math.abs(b.max[a] - c[a])))); };
+  const names = [...new Set(idx.map(i => parts[i].name))], score = new Map();
+  idx.forEach(i => score.set(parts[i].name, Math.max(score.get(parts[i].name) || 0, reach(i))));
+  names.sort((a, b) => score.get(b) - score.get(a)); // outer walls first: they reach furthest from the middle
+  commit();
+  deep = { idx, name, c, names, prev: { st: st.slice(), fadeRest }, peel: 0, tour: -1, ex: 0, labels: true, flow: null };
+  idx.forEach(i => parts[i].off = true); // out of the batches: these parts move
+  toggleLeft(false); closePops();
+  st.fill(1); idx.forEach(i => st[i] = 0); fadeRest = false;
+  document.body.classList.add('deep'); if (sel.length) sheetOffset(true); $('deepName').textContent = short(name); $('deepEx').value = 0;
+  $('flowBtn').hidden = !idx.some(i => parts[i].name === 'Right atrium'); $('flowInfo').hidden = true;
+  apply(); frame(idx); deepUi(); if (sel.length) showCard();
+}
+function exitDeep() {
+  if (!deep) return;
+  stopFlow(); explode(0);
+  deep.idx.forEach(i => parts[i].off = false);
+  st.set(deep.prev.st); fadeRest = deep.prev.fadeRest;
+  deep = null; setTags('deep', []); document.body.classList.remove('deep'); if (sel.length) sheetOffset(true);
+  apply(); frame(); if (sel.length) showCard();
+}
+function deepUi() {
+  if (!deep) return;
+  const n = deep.names.length;
+  $('peelTxt').textContent = deep.peel ? `${deep.peel} of ${n - 1} layers off · last: ${deep.names[deep.peel - 1]}` : 'All layers on';
+  $('tourTxt').textContent = deep.tour < 0 ? `${n} parts to visit` : `${deep.tour + 1} / ${n} · ${deep.names[deep.tour]}`;
+  $('deepLabels').classList.toggle('on', deep.labels);
+  setTags('deep', deep.labels ? deep.names.filter(x => !peeled(x)).slice(0, 45).map(x => {
+    const i = deep.idx.find(j => parts[j].name === x);
+    return [x, COMMON[x.toLowerCase()] || x, () => centerOf(parts[i]).clone().add(offOf(i)), 'dl', () => deepGo(deep.names.indexOf(x))];
+  }) : []);
+}
+function explode(v) {
+  if (!deep) return;
+  deep.ex = v; const m3 = new THREE.Matrix3();
+  deep.idx.forEach(i => { const p = parts[i]; p.pos0 ||= p.mesh.position.clone();
+    m3.setFromMatrix4(p.mesh.parent.matrixWorld).invert(); p.mesh.position.copy(p.pos0).add(offOf(i).applyMatrix3(m3)); p.mesh.updateMatrixWorld(); });
+  calloutFor = null; shadowStale = true; redraw();
+}
+function peelTo(n) {
+  deep.peel = THREE.MathUtils.clamp(n, 0, deep.names.length - 1);
+  const gone = new Set(deep.names.slice(0, deep.peel));
+  deep.idx.forEach(i => st[i] = gone.has(parts[i].name) ? 1 : 0);
+  apply(); deepUi();
+}
+function deepGo(k) { // tour: visit one part, with its card
+  if (!deep) return;
+  deep.tour = (k + deep.names.length) % deep.names.length;
+  const n = deep.names[deep.tour];
+  if (peeled(n)) peelTo(deep.names.indexOf(n)); // put back the layers covering it
+  const same = deep.idx.filter(i => parts[i].name === n);
+  sel = [same[0]]; selLabel = ''; fadeRest = true; apply(); showCard(); frame(same, true); deepUi();
+}
+// blood flow through the heart: blue (oxygen-poor) to the lungs, red (oxygen-rich) out to the body
+const FLOW = {
+  blue: ['Superior vena cava', 'Right atrium', 'Septal leaflet of right atrioventricular valve', 'Right ventricle', 'Anterior semilunar leaflet of pulmonary valve', 'Pulmonary trunk', 'Left pulmonary artery'],
+  red: ['Left superior pulmonary vein', 'Left atrium', 'Posterior leaflet of left atrioventricular valve', 'Left ventricle', 'Right coronary leaflet', 'Ascending aorta'],
+};
+function startFlow() {
+  if (!deep || deep.flow) return;
+  explode(0); $('deepEx').value = 0; deselect(); // nothing picked, so the whole heart stays see-through
+  const pts = names => names.map(n => parts.find(p => p.name === n)).filter(Boolean).map(p => centerOf(p).clone());
+  const red = pts(FLOW.red); red.push(red.at(-1).clone().add(new THREE.Vector3(0, H * 0.025, 0))); // on up the aorta
+  const curves = [new THREE.CatmullRomCurve3(pts(FLOW.blue)), new THREE.CatmullRomCurve3(red)];
+  const N = 26, m = new THREE.InstancedMesh(new THREE.SphereGeometry(H * 0.0012, 10, 8), new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, opacity: 0.95 }), N * 2);
+  for (let k = 0; k < N * 2; k++) m.setColorAt(k, new THREE.Color(k < N ? 0x4d8dff : 0xff3b3b));
+  m.renderOrder = 8; m.frustumCulled = false; m.raycast = () => {};
+  deep.flow = { m, curves, N, st: st.slice() };
+  [...FLOW.blue, ...FLOW.red].forEach(n => idxWhere(p => p.name === n).forEach(i => st[i] = 2)); // see-through, so the blood shows inside
+  deep.idx.forEach(i => { if (st[i] === 0) st[i] = 2; });
+  scene.add(m); apply(); $('flowBtn').classList.add('on'); $('flowInfo').hidden = false;
+}
+function stopFlow() {
+  if (!deep || !deep.flow) return;
+  const f = deep.flow; f.m.removeFromParent(); f.m.dispose(); st.set(f.st); deep.flow = null;
+  apply(); $('flowBtn').classList.remove('on'); $('flowInfo').hidden = true;
+}
+const M4 = new THREE.Matrix4();
+function flowTick(now) {
+  const f = deep.flow, t = now * 0.00011 % 1; let k = 0;
+  for (const c of f.curves) for (let i = 0; i < f.N; i++) f.m.setMatrixAt(k++, M4.makeTranslation(c.getPointAt((t + i / f.N) % 1)));
+  f.m.instanceMatrix.needsUpdate = true;
+}
+$('deepBtn').onclick = () => ACTIONS.deep();
+$('deepClose').onclick = exitDeep;
+$('deepEx').oninput = e => { if (deep && deep.flow) stopFlow(); explode(e.target.value / 100); };
+$('peelMore').onclick = () => deep && peelTo(deep.peel + 1);
+$('peelLess').onclick = () => deep && peelTo(deep.peel - 1);
+$('tourNextP').onclick = () => deep && deepGo(deep.tour + 1);
+$('tourPrev').onclick = () => deep && deepGo(deep.tour - 1);
+$('deepLabels').onclick = () => { if (deep) { deep.labels = !deep.labels; deepUi(); } };
+$('flowBtn').onclick = () => deep && (deep.flow ? stopFlow() : startFlow());
+
+// ---------- close-ups (microscope views), loaded only when opened ----------
+const MICRO_LABEL = { skin: 'Skin layers up close', fibre: 'Muscle fibre up close', nmj: 'Nerve-muscle junction up close' };
+const microKind = p => p.sys === 'regions' ? 'skin' : p.sys === 'muscular' ? 'fibre' : p.sys === 'nervous' && !p.path.some(x => /central|brain|sense/i.test(x)) ? 'nmj' : null;
+function openMicro(kind) { closePops(); import('./micro.js').then(m => m.openMicro(kind)).catch(e => console.error('close-up', e)); }
+$('microBtn').onclick = () => sel.length && openMicro(microKind(parts[sel[0]]));
+document.querySelectorAll('[data-micro]').forEach(b => b.onclick = () => openMicro(b.dataset.micro));
+
+// ---------- performance panel ----------
+let stats = [0, 0], hdGeo = null;
+function perfUi() {
+  document.querySelectorAll('[data-perf]').forEach(b => { b.classList.toggle('on', PERF[b.dataset.perf]); b.setAttribute('aria-pressed', PERF[b.dataset.perf]); });
+  $('perfMode').classList.toggle('on', !PERF.shadows && PERF.fast && PERF.merge && !PERF.hd);
+}
+const PERF_SET = {
+  shadows: on => { key.castShadow = on; shadowStale = true; },
+  fast: on => { if (!on) renderer.setPixelRatio(PR); },
+  merge: () => apply(),
+  hd: on => setHD(on),
+};
+function setPerf(k, v) { if (PERF[k] === v) return; PERF[k] = v; savePerf(); PERF_SET[k](v); perfUi(); redraw(); }
+document.querySelectorAll('[data-perf]').forEach(b => b.onclick = () => setPerf(b.dataset.perf, !PERF[b.dataset.perf]));
+$('perfMode').onclick = () => { setPerf('shadows', false); setPerf('fast', true); setPerf('merge', true); setPerf('hd', false); };
+setInterval(() => { if ($('perfPop').classList.contains('show') && !$('perfStat').dataset.busy) $('perfStat').textContent = `Last frame: ${stats[0].toLocaleString()} draw calls, ${(stats[1] / 1e6).toFixed(2)}M triangles`; }, 500);
+// high detail: swap the muscles for a version with about 3x the detail (6 MB, loaded the first time)
+async function setHD(on) {
+  if (on && !hdGeo) {
+    $('perfStat').dataset.busy = 1; $('perfStat').textContent = 'Loading high-detail muscles (6 MB)…';
+    try {
+      const g = await loader.loadAsync('models/muscular_hd.glb'); g.scene.updateMatrixWorld(); hdGeo = new Map();
+      g.scene.traverse(o => { if (!o.isMesh) return; const a = g.parser.associations.get(o); hdGeo.set(a && a.nodes !== undefined ? g.parser.json.nodes[a.nodes].name : o.name, o); });
+    } catch (e) { console.error('hd', e); PERF.hd = false; savePerf(); perfUi(); $('perfStat').textContent = 'Could not load high detail.'; return; }
+    finally { delete $('perfStat').dataset.busy; }
+  }
+  if (PERF.hd !== on) return; // switched back while it was loading
+  scene.updateMatrixWorld(); const m = new THREE.Matrix4(), ms = parts.filter(p => p.sys === 'muscular');
+  ms.forEach(p => {
+    p.g0 ||= p.mesh.geometry; const o = on && hdGeo.get(p.raw);
+    if (!o) { p.mesh.geometry = p.g0; return; }
+    if (!o.userData.fit) { o.geometry.applyMatrix4(m.copy(p.mesh.matrixWorld).invert().multiply(o.matrixWorld)); o.userData.fit = true; } // into this part's own space
+    p.mesh.geometry = o.geometry;
+  });
+  buildBatches(); apply(); bvhQueue(ms, 300);
+}
+perfUi(); if (PERF.hd) setHD(true);
+
+// ---------- slide mode: a plain drag moves the view instead of turning it ----------
+$('slideBtn').onclick = () => {
+  const on = $('slideBtn').classList.toggle('on');
+  controls.mouseButtons.LEFT = on ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE; controls.touches.ONE = on ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
+};
+
+// ---------- install as an app (works offline, updates itself) ----------
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+let installEv = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEv = e; $('installNow').hidden = false; });
+addEventListener('appinstalled', () => { $('dlBtn').hidden = true; closePops(); });
+$('dlBtn').hidden = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+{ const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), android = /Android/.test(ua);
+  const safari = /Safari/.test(ua) && !/Chrome|Chromium|CriOS|FxiOS|Edg|Android/.test(ua);
+  const tab = t => { document.querySelectorAll('[data-dl]').forEach(b => b.classList.toggle('on', b.dataset.dl === t)); $('dlPhone').hidden = t !== 'phone'; $('dlComputer').hidden = t !== 'computer'; };
+  document.querySelectorAll('[data-dl]').forEach(b => b.onclick = () => tab(b.dataset.dl));
+  tab(ios || android ? 'phone' : 'computer');
+  $(ios ? 'stIos' : android ? 'stAndroid' : safari ? 'stSafari' : 'stChrome').classList.add('mine'); // this device's steps first
+}
+$('installNow').onclick = async () => { if (!installEv) return; installEv.prompt(); await installEv.userChoice.catch(() => {}); installEv = null; $('installNow').hidden = true; };
+
 // ---------- go ----------
 document.querySelectorAll('[data-sex]').forEach(b => { b.classList.toggle('on', b.dataset.sex === sex); b.setAttribute('aria-pressed', b.dataset.sex === sex); });
 apply();
@@ -758,8 +1168,14 @@ renderer.setAnimationLoop(now => {
   }
   if (spinAllowed && !controls.autoRotate && !sel.length && tourStep < 0 && !anim && now - idleAt > 8000) controls.autoRotate = true;
   controls.update();
+  if (deep && deep.flow) { flowTick(now); dirty = true; }
+  const still = now - lastMove > 160 && !anim;
+  if (still && renderer.getPixelRatio() !== PR) { renderer.setPixelRatio(PR); dirty = true; } // sharp again once it stops
+  if (still && shadowStale) { renderer.shadowMap.needsUpdate = true; shadowStale = false; dirty = true; }
+  if (now - pivotAt < 1300) dirty = true;
   if (!dirty) return; // render only when something changed
   dirty = false;
-  renderer.render(scene, camera); renderOrient(); placeLabels();
+  renderer.render(scene, camera); stats = [renderer.info.render.calls, renderer.info.render.triangles];
+  renderOrient(); placeLabels();
 });
-window.__anatomy = { parts, st, apply, select, findDetails, ACTIONS, setPlane, setXray, tourShow, setSex, goName, index }; // for testing
+window.__anatomy = { parts, st, apply, select, findDetails, ACTIONS, setPlane, setXray, tourShow, setSex, goName, index, enterDeep, exitDeep, explode, peelTo, deepGo, startFlow, toggleGuide, setPerf, PERF, batches, GUIDE, get deep() { return deep; }, get patches() { return patches; }, get stats() { return stats; }, renderer, camera, controls }; // for testing

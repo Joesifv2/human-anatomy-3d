@@ -2,12 +2,15 @@
 
 An interactive 3D model of the human body for studying anatomy, right in the browser.
 
-- **Filters** for 10 body systems: skeletal, muscular, nervous, cardiovascular, respiratory, digestive, urinary, reproductive (male), endocrine and lymphatic. Click a system's name to show only that system.
-- **Hover** over a part to see its name, and **click** it to see what it does. Glands also list their hormones, and muscles show their origin, insertion and nerve supply.
+- **Whole body, in layers**, with realistic colours: muscles over vessels, nerves, organs and bones.
+- **Body systems panel** for 11 systems. Each one opens into groups (for example Muscles › Upper limb › Forearm), and every row has show/hide and "show only this" buttons.
+- **Level of detail**: "Large groups" selects whole blocks (such as all the arteries of one region), and "Every structure" selects single parts.
+- **Click a part** and the rest of the body fades. A card shows its path, side, a full description, and for key parts the function, hormones, or origin/insertion/nerve supply.
+- **Card actions** (each with a keyboard shortcut): Isolate (I), Hide (H), See-through (T), Fade rest (F), Center (C), Pin (P), Reveal all (R).
+- **Toolbar**: preset views, a section cut with a slider, X-ray/vessels/nerves modes, recenter, pins, and undo/redo.
 - **Search** by name or common name (for example "anterior pituitary").
-- **See-through slider** to fade one system, such as the muscles, and see what's underneath.
 
 ## Credits and license
 
-3D models come from [Z-Anatomy](https://www.z-anatomy.com/) (CC BY-SA 4.0), simplified for the web with Blender (`tools/export_systems.py`). Because of the share-alike terms, the models in `models/` stay under CC BY-SA 4.0.
-The notes are short summaries of standard anatomy facts, for studying, not for medical advice.
+3D models and descriptions come from [Z-Anatomy](https://www.z-anatomy.com/) (CC BY-SA 4.0; descriptions partly come from Wikipedia, CC BY-SA). The models were simplified for the web with Blender (`tools/export_systems.py`), and `tools/build_descriptions.py` builds `descriptions.json`. Because of the share-alike terms, the models and descriptions stay under CC BY-SA 4.0.
+For studying, not for medical advice.

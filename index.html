@@ -5,82 +5,261 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Human Anatomy 3D Viewer</title>
 <style>
-  :root { --bg:#111418; --panel:#1b2027; --line:#2c333d; --text:#e8eaed; --muted:#9aa3ad; --accent:#5aa9ff; }
-  * { box-sizing: border-box; }
-  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.5 system-ui, -apple-system, sans-serif; overflow:hidden; }
-  #app { display:grid; grid-template-columns:230px 1fr 300px; height:100%; }
-  aside { background:var(--panel); border-right:1px solid var(--line); padding:14px; overflow-y:auto; }
-  #details { border-right:0; border-left:1px solid var(--line); }
-  h1 { font-size:16px; margin:0 0 10px; font-weight:600; }
-  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:16px 0 6px; font-weight:600; }
-  .sys { display:flex; align-items:center; gap:8px; padding:3px 0; }
-  .sys input { margin:0; accent-color:var(--accent); }
-  .sys .dot { width:10px; height:10px; border-radius:50%; flex:none; }
-  .sys button.name { all:unset; cursor:pointer; flex:1; }
-  .sys button.name:hover, .sys button.name:focus-visible { color:var(--accent); text-decoration:underline; }
-  .sys .count { color:var(--muted); font-size:12px; }
-  .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
-  button.btn { background:#262d36; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 10px; cursor:pointer; font:inherit; font-size:13px; }
-  button.btn:hover { border-color:var(--accent); }
-  input[type=search] { width:100%; padding:7px 9px; border-radius:6px; border:1px solid var(--line); background:#11151a; color:var(--text); font:inherit; }
-  #view { position:relative; }
+  :root {
+    --bg:#0d0f12; --panel:rgba(22,25,30,.92); --panel2:#1d2127; --line:rgba(255,255,255,.08);
+    --text:#eceae6; --muted:#9a9ea6; --accent:#e8b95a; --accent2:#f3d48f; --danger:#e06c5a;
+    --r:12px; --shadow:0 10px 30px rgba(0,0,0,.45);
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; overflow:hidden; }
+  button { font:inherit; color:inherit; }
+  .icon { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+  #stage { position:fixed; inset:0; background:radial-gradient(ellipse at 50% 45%, #2a211b 0%, #121316 55%, #090a0c 100%); }
   canvas { display:block; width:100%; height:100%; }
-  #tip { position:absolute; pointer-events:none; background:rgba(0,0,0,.8); padding:3px 8px; border-radius:4px; font-size:12px; display:none; white-space:nowrap; }
-  #loading { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:15px; }
-  #hint { position:absolute; left:12px; bottom:10px; color:var(--muted); font-size:12px; }
-  #dName { font-size:18px; font-weight:600; margin:0; }
-  #dSys { color:var(--muted); margin:2px 0 12px; }
-  #dBody p { margin:0 0 10px; }
-  #dBody ul { margin:0 0 10px; padding-left:18px; }
-  .label { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.05em; }
-  footer { margin-top:20px; color:var(--muted); font-size:11px; }
-  footer a { color:var(--muted); }
-  @media (max-width: 800px) {
-    #app { grid-template-columns:1fr; grid-template-rows:auto 55vh auto; overflow-y:auto; height:auto; }
-    html, body { overflow:auto; }
-    aside { border:0; border-bottom:1px solid var(--line); }
+
+  /* top bar */
+  #top { position:fixed; top:12px; left:12px; right:12px; display:flex; align-items:center; gap:10px; pointer-events:none; z-index:5; }
+  #top > * { pointer-events:auto; }
+  .brand { font-weight:600; font-size:16px; letter-spacing:.02em; padding:8px 14px; background:var(--panel); border:1px solid var(--line); border-radius:999px; box-shadow:var(--shadow); }
+  .brand span { color:var(--accent); }
+  #searchWrap { position:relative; margin:0 auto; width:min(420px, 45vw); }
+  #search { width:100%; padding:10px 14px 10px 38px; border-radius:999px; border:1px solid var(--line); background:var(--panel); color:var(--text); font:inherit; box-shadow:var(--shadow); outline:none; }
+  #search:focus { border-color:var(--accent); }
+  #searchWrap .icon { position:absolute; left:13px; top:50%; transform:translateY(-50%); color:var(--muted); }
+  #results { position:absolute; top:calc(100% + 6px); left:0; right:0; background:var(--panel2); border:1px solid var(--line); border-radius:var(--r); box-shadow:var(--shadow); max-height:320px; overflow:auto; display:none; }
+  #results button { all:unset; display:flex; justify-content:space-between; gap:10px; width:100%; box-sizing:border-box; padding:8px 12px; cursor:pointer; }
+  #results button:hover, #results button.on { background:rgba(255,255,255,.06); }
+  #results small { color:var(--muted); }
+  .round { width:40px; height:40px; border-radius:50%; display:grid; place-items:center; background:var(--panel); border:1px solid var(--line); cursor:pointer; box-shadow:var(--shadow); }
+  .round:hover { border-color:var(--accent); color:var(--accent2); }
+
+  /* panels */
+  .panel { position:fixed; background:var(--panel); border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow); backdrop-filter:blur(8px); z-index:4; }
+  #left { top:66px; left:12px; bottom:12px; width:320px; display:flex; flex-direction:column; }
+  #left header, #card header { padding:14px 16px 10px; border-bottom:1px solid var(--line); }
+  h2 { margin:0; font-size:15px; font-weight:600; }
+  .sub { color:var(--muted); font-size:12px; margin-top:2px; }
+  .seg { display:flex; background:rgba(255,255,255,.05); border-radius:999px; padding:3px; margin-top:10px; }
+  .seg button { flex:1; border:0; background:none; padding:6px 8px; border-radius:999px; cursor:pointer; color:var(--muted); font-size:12.5px; }
+  .seg button.on { background:var(--accent); color:#1b1408; font-weight:600; }
+  #tree { overflow-y:auto; flex:1; padding:6px 8px; }
+  .row { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:10px; }
+  .row:hover { background:rgba(255,255,255,.04); }
+  .row .dot { width:12px; height:12px; border-radius:4px; flex:none; }
+  .row .name { flex:1; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .row .count { color:var(--muted); font-size:11.5px; }
+  .row.off .name, .row.off .dot { opacity:.4; }
+  .ib { border:0; background:none; width:28px; height:28px; border-radius:8px; display:grid; place-items:center; cursor:pointer; color:var(--muted); }
+  .ib:hover { background:rgba(255,255,255,.08); color:var(--text); }
+  .chev { transition:transform .15s; }
+  .open > .row .chev { transform:rotate(90deg); }
+  .kids { display:none; margin-left:18px; border-left:1px solid var(--line); padding-left:4px; }
+  .open > .kids { display:block; }
+  .row.sys .name { font-weight:550; }
+  #left footer { display:flex; gap:8px; padding:10px 12px; border-top:1px solid var(--line); }
+  .btn { flex:1; border:1px solid var(--line); background:rgba(255,255,255,.04); padding:8px 10px; border-radius:10px; cursor:pointer; }
+  .btn:hover { border-color:var(--accent); color:var(--accent2); }
+
+  /* part card */
+  #card { top:66px; right:12px; bottom:12px; width:340px; display:none; flex-direction:column; }
+  #card.show { display:flex; }
+  #card .crumbs { color:var(--muted); font-size:12px; }
+  #cName { font-size:20px; font-weight:600; margin:4px 0 2px; line-height:1.2; }
+  .chip { display:inline-flex; align-items:center; gap:6px; font-size:12px; padding:2px 8px; border-radius:999px; background:rgba(255,255,255,.06); margin-top:6px; }
+  #closeCard { position:absolute; top:10px; right:10px; }
+  .actions { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; padding:12px 16px; border-bottom:1px solid var(--line); }
+  .actions button { border:1px solid var(--line); background:rgba(255,255,255,.04); border-radius:10px; padding:7px 2px 5px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:3px; font-size:11.5px; }
+  .actions button:hover { border-color:var(--accent); color:var(--accent2); }
+  .actions kbd { font:10px ui-monospace,monospace; color:var(--muted); }
+  #cBody { overflow-y:auto; padding:12px 16px 18px; flex:1; }
+  #cBody h4 { margin:14px 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--accent); }
+  #cBody h5 { margin:10px 0 2px; font-size:13px; }
+  #cBody p { margin:0 0 8px; color:#d7d4ce; }
+  #cBody ul { margin:0 0 8px; padding-left:18px; color:#d7d4ce; }
+  .facts { background:rgba(232,185,90,.07); border:1px solid rgba(232,185,90,.18); border-radius:10px; padding:4px 12px 6px; margin-bottom:6px; }
+  .muted { color:var(--muted); }
+
+  /* bottom toolbar */
+  #bar { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); display:flex; gap:4px; padding:5px; background:var(--panel); border:1px solid var(--line); border-radius:999px; box-shadow:var(--shadow); z-index:5; }
+  #bar > button, .pop-wrap > button { border:0; background:none; padding:8px 12px; border-radius:999px; cursor:pointer; display:flex; align-items:center; gap:6px; }
+  #bar button:hover, #bar button.on { background:rgba(255,255,255,.08); color:var(--accent2); }
+  #bar button:disabled { opacity:.35; cursor:default; background:none; color:inherit; }
+  .sep { width:1px; background:var(--line); margin:4px 2px; }
+  .pop-wrap { position:relative; display:flex; }
+  .pop { position:absolute; bottom:calc(100% + 10px); left:50%; transform:translateX(-50%); background:var(--panel2); border:1px solid var(--line); border-radius:14px; padding:10px; box-shadow:var(--shadow); display:none; min-width:220px; }
+  .pop.show { display:block; }
+  .pop .grid { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .pop .grid button { border:1px solid var(--line); background:rgba(255,255,255,.04); border-radius:9px; padding:7px; cursor:pointer; }
+  .pop .grid button.on { border-color:var(--accent); color:var(--accent2); }
+  .pop .grid button:hover { border-color:var(--accent); }
+  .pop label { display:block; color:var(--muted); font-size:12px; margin:8px 2px 4px; }
+  .pop input[type=range] { width:100%; accent-color:var(--accent); }
+  .pop .hint { color:var(--muted); font-size:11.5px; margin-top:6px; }
+
+  #tip { position:fixed; pointer-events:none; background:rgba(10,10,12,.88); border:1px solid var(--line); padding:4px 10px; border-radius:8px; font-size:12.5px; display:none; z-index:6; white-space:nowrap; }
+  .pin { position:fixed; transform:translate(-50%,-100%); pointer-events:none; z-index:3; display:flex; flex-direction:column; align-items:center; }
+  .pin span { background:rgba(15,15,18,.9); border:1px solid var(--accent); color:var(--accent2); padding:2px 8px; border-radius:6px; font-size:12px; white-space:nowrap; }
+  .pin i { width:1px; height:18px; background:var(--accent); }
+  #loading { position:fixed; inset:0; display:grid; place-items:center; z-index:10; background:var(--bg); color:var(--muted); font-size:15px; transition:opacity .4s; }
+  #loading .bar { width:220px; height:4px; background:rgba(255,255,255,.1); border-radius:4px; margin-top:12px; overflow:hidden; }
+  #loading .bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
+  #help { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; place-items:center; z-index:9; }
+  #help.show { display:grid; }
+  #help .box { background:var(--panel2); border:1px solid var(--line); border-radius:16px; padding:20px 24px; width:min(520px,92vw); box-shadow:var(--shadow); }
+  #help table { width:100%; border-collapse:collapse; margin-top:10px; }
+  #help td { padding:5px 0; border-bottom:1px solid var(--line); }
+  #help td:last-child { text-align:right; color:var(--muted); }
+  #help p.foot { color:var(--muted); font-size:12px; margin:14px 0 0; }
+  #help a { color:var(--muted); }
+  #toggleLeft { display:none; }
+  @media (max-width: 860px) {
+    #left { width:calc(100vw - 24px); bottom:auto; max-height:55vh; display:none; }
+    #left.show { display:flex; }
+    #toggleLeft { display:grid; }
+    #card { width:calc(100vw - 24px); top:auto; height:50vh; bottom:76px; }
+    #searchWrap { width:auto; flex:1; }
+    .brand { display:none; }
+    #bar { max-width:calc(100vw - 16px); overflow-x:auto; }
+    #bar .lbl { display:none; }
   }
 </style>
 </head>
 <body>
-<div id="app">
-  <aside>
-    <h1>Human anatomy</h1>
-    <input type="search" id="search" list="names" placeholder="Search a part, e.g. duodenum" aria-label="Search a part">
-    <datalist id="names"></datalist>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6C3.9 8.3 2 12 2 12s3.5 7 10 7c1.8 0 3.4-.5 4.8-1.3"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 22V12M21 7l-9 5-9-5"/></symbol>
+  <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></symbol>
+  <symbol id="i-xray" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 7v10M8 9h8M8 12h8M9 15h6"/></symbol>
+  <symbol id="i-center" viewBox="0 0 24 24"><path d="M3 9V4h5M21 9V4h-5M3 15v5h5M21 15v5h-5"/><circle cx="12" cy="12" r="2"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></symbol>
+  <symbol id="i-half" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v16" /><path d="M12 4a8 8 0 0 1 0 16" fill="currentColor" stroke="none" opacity=".35"/></symbol>
+  <symbol id="i-fade" viewBox="0 0 24 24"><circle cx="9" cy="12" r="5"/><circle cx="16" cy="12" r="5" stroke-dasharray="2 2"/></symbol>
+  <symbol id="i-reveal" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+</svg>
+
+<div id="stage"></div>
+<div id="loading"><div><div>Loading the body…</div><div class="bar"><i id="loadBar"></i></div></div></div>
+
+<div id="top">
+  <button class="round" id="toggleLeft" aria-label="Show systems"><svg class="icon"><use href="#i-menu"/></svg></button>
+  <div class="brand">Human <span>Anatomy</span> 3D</div>
+  <div id="searchWrap">
+    <svg class="icon"><use href="#i-search"/></svg>
+    <input id="search" type="search" placeholder="Search any part — e.g. heart, femur, anterior pituitary" aria-label="Search a part" autocomplete="off">
+    <div id="results" role="listbox"></div>
+  </div>
+  <button class="round" id="helpBtn" aria-label="Help and controls"><svg class="icon"><use href="#i-help"/></svg></button>
+</div>
+
+<aside class="panel" id="left" aria-label="Body systems">
+  <header>
     <h2>Body systems</h2>
-    <div id="systems"></div>
-    <div class="row">
-      <button class="btn" id="all">Show all</button>
-      <button class="btn" id="none">Hide all</button>
+    <div class="sub">Show, hide or isolate any system or group</div>
+    <div class="seg" role="group" aria-label="Level of detail">
+      <button id="lodGroups" class="on" title="Clicking selects whole groups, e.g. all arteries of the brain">Large groups</button>
+      <button id="lodParts" title="Clicking selects single structures">Every structure</button>
     </div>
-    <h2>See-through</h2>
-    <label class="sys" for="opSys">System</label>
-    <select id="opSys" style="width:100%;padding:5px;border-radius:6px;background:#11151a;color:var(--text);border:1px solid var(--line)"></select>
-    <label class="sys" for="opacity">Opacity <span id="opVal" class="count">100%</span></label>
-    <input type="range" id="opacity" min="5" max="100" step="5" value="100" style="width:100%">
-    <h2>Selected part</h2>
-    <div class="row">
-      <button class="btn" id="hidePart">Hide part</button>
-      <button class="btn" id="unhide">Unhide parts</button>
-      <button class="btn" id="focus">Zoom to part</button>
+  </header>
+  <div id="tree"></div>
+  <footer>
+    <button class="btn" id="showAll">Show all</button>
+    <button class="btn" id="resetAll">Reset view</button>
+  </footer>
+</aside>
+
+<aside class="panel" id="card" aria-live="polite">
+  <button class="ib" id="closeCard" aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
+  <header>
+    <div class="crumbs" id="cCrumbs"></div>
+    <div id="cName"></div>
+    <div><span class="chip" id="cSys"></span> <span class="chip" id="cSide" hidden></span></div>
+  </header>
+  <div class="actions">
+    <button data-act="isolate"><svg class="icon"><use href="#i-target"/></svg>Isolate<kbd>I</kbd></button>
+    <button data-act="hide"><svg class="icon"><use href="#i-eyeoff"/></svg>Hide<kbd>H</kbd></button>
+    <button data-act="see"><svg class="icon"><use href="#i-half"/></svg>See-through<kbd>T</kbd></button>
+    <button data-act="fade"><svg class="icon"><use href="#i-fade"/></svg>Fade rest<kbd>F</kbd></button>
+    <button data-act="center"><svg class="icon"><use href="#i-center"/></svg>Center<kbd>C</kbd></button>
+    <button data-act="pin"><svg class="icon"><use href="#i-pin"/></svg>Pin<kbd>P</kbd></button>
+    <button data-act="reveal"><svg class="icon"><use href="#i-reveal"/></svg>Reveal all<kbd>R</kbd></button>
+    <button data-act="close"><svg class="icon"><use href="#i-x"/></svg>Deselect<kbd>Esc</kbd></button>
+  </div>
+  <div id="cBody"></div>
+</aside>
+
+<nav id="bar" aria-label="View tools">
+  <div class="pop-wrap">
+    <button id="viewsBtn"><svg class="icon"><use href="#i-cube"/></svg><span class="lbl">Views</span></button>
+    <div class="pop" id="viewsPop"><div class="grid">
+      <button data-view="front">Front</button><button data-view="back">Back</button>
+      <button data-view="right">Right side</button><button data-view="left">Left side</button>
+      <button data-view="top">Top</button><button data-view="bottom">Bottom</button>
+    </div></div>
+  </div>
+  <div class="pop-wrap">
+    <button id="sectionBtn"><svg class="icon"><use href="#i-cut"/></svg><span class="lbl">Section</span></button>
+    <div class="pop" id="sectionPop">
+      <div class="grid">
+        <button data-plane="none" class="on">None</button><button data-plane="sagittal">Sagittal (L/R)</button>
+        <button data-plane="frontal">Frontal (front/back)</button><button data-plane="transverse">Transverse (top/bottom)</button>
+      </div>
+      <label for="cutPos">Cut position</label>
+      <input type="range" id="cutPos" min="0" max="100" value="50">
+      <div class="grid" style="margin-top:6px"><button id="cutFlip">Flip side</button><button id="cutReset">Middle</button></div>
     </div>
-    <footer>
-      Tip: click a system name to show only that system.<br><br>
-      3D models: <a href="https://www.z-anatomy.com/" target="_blank" rel="noopener">Z-Anatomy</a> (CC BY-SA 4.0), simplified.
-      Details summarised from standard anatomy references; for study, not medical advice.
-    </footer>
-  </aside>
-  <main id="view">
-    <div id="loading">Loading models…</div>
-    <div id="tip"></div>
-    <div id="hint">Drag to rotate · right-drag to pan · scroll to zoom · click a part for details</div>
-  </main>
-  <aside id="details" aria-live="polite">
-    <p id="dName">Click a part</p>
-    <p id="dSys">Its name, system and details will show here.</p>
-    <div id="dBody"></div>
-  </aside>
+  </div>
+  <div class="pop-wrap">
+    <button id="xrayBtn"><svg class="icon"><use href="#i-xray"/></svg><span class="lbl">X-ray</span></button>
+    <div class="pop" id="xrayPop">
+      <div class="grid">
+        <button data-xray="normal" class="on">Normal</button><button data-xray="xray">X-ray</button>
+        <button data-xray="vessels">Vessels</button><button data-xray="nerves">Nerves</button>
+      </div>
+      <label for="ghost">Hidden parts outline</label>
+      <input type="range" id="ghost" min="0" max="30" value="10">
+      <div class="hint">Hidden parts stay as a faint outline so you keep your bearings. Slide to 0 to remove them fully.</div>
+    </div>
+  </div>
+  <div class="sep"></div>
+  <button id="recenter" title="Recenter (double-click empty space)"><svg class="icon"><use href="#i-center"/></svg><span class="lbl">Recenter</span></button>
+  <button id="clearPins" title="Remove all pins"><svg class="icon"><use href="#i-pin"/></svg><span class="lbl">Clear pins</span></button>
+  <div class="sep"></div>
+  <button id="undo" title="Undo (Ctrl/Cmd+Z)" disabled><svg class="icon"><use href="#i-undo"/></svg></button>
+  <button id="redo" title="Redo (Ctrl/Cmd+Shift+Z)" disabled><svg class="icon"><use href="#i-redo"/></svg></button>
+</nav>
+
+<div id="tip"></div>
+<div id="pins"></div>
+
+<div id="help" role="dialog" aria-modal="true" aria-label="Help">
+  <div class="box">
+    <h2>How to use</h2>
+    <table>
+      <tr><td>Rotate around the body</td><td>Left-drag</td></tr>
+      <tr><td>Pan</td><td>Right-drag</td></tr>
+      <tr><td>Zoom</td><td>Scroll / pinch</td></tr>
+      <tr><td>Name of a part</td><td>Hover</td></tr>
+      <tr><td>Select a part and read about it</td><td>Click</td></tr>
+      <tr><td>Drop a name pin</td><td>Double-click a part</td></tr>
+      <tr><td>Back to the full view</td><td>Double-click empty space</td></tr>
+      <tr><td>Isolate / Hide / See-through / Fade rest</td><td>I / H / T / F</td></tr>
+      <tr><td>Center / Pin / Reveal all / Deselect</td><td>C / P / R / Esc</td></tr>
+      <tr><td>Undo / Redo</td><td>Ctrl/Cmd+Z / +Shift</td></tr>
+    </table>
+    <p class="foot">3D models and descriptions: <a href="https://www.z-anatomy.com/" target="_blank" rel="noopener">Z-Anatomy</a> (CC BY-SA 4.0; descriptions partly from Wikipedia, CC BY-SA). Simplified for the web. For study, not medical advice.</p>
+    <div style="text-align:right;margin-top:14px"><button class="btn" id="helpClose" style="flex:none">Got it</button></div>
+  </div>
 </div>
 
 <script type="importmap">
@@ -90,187 +269,6 @@
 } }
 </script>
 <script src="details.js"></script>
-<script type="module">
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-
-const SYSTEMS = [
-  ['skeletal', 'Skeletal', 0xe8dcc0, true],
-  ['muscular', 'Muscular', 0xb5473a, false],
-  ['nervous', 'Nervous', 0xf2d36b, false],
-  ['cardiovascular', 'Cardiovascular', 0xd42f3c, false],
-  ['respiratory', 'Respiratory', 0xe89aa8, false],
-  ['digestive', 'Digestive', 0xd9905a, false],
-  ['urinary', 'Urinary', 0xc9a227, false],
-  ['reproductive', 'Reproductive (male)', 0xc77bb0, false],
-  ['endocrine', 'Endocrine', 0x8e6bd8, false],
-  ['lymphatic', 'Lymphatic', 0x5fbf8f, false],
-];
-
-const view = document.getElementById('view');
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-view.prepend(renderer.domElement);
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x111418);
-const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.6));
-const sun = new THREE.DirectionalLight(0xffffff, 1.8); sun.position.set(2, 3, 4); camera.add(sun); scene.add(camera);
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
-
-function resize() {
-  const { clientWidth: w, clientHeight: h } = view;
-  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
-}
-new ResizeObserver(resize).observe(view);
-
-const loader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/'));
-const groups = {}, parts = [], hidden = new Set();
-const highlight = new THREE.Color(0x5aa9ff);
-
-// Z-Anatomy names end in .l / .r for left / right; three.js strips dots, so read the raw glTF name.
-function prettyName(raw) {
-  const m = raw.match(/^(.*)\.(l|r)$/);
-  return m ? { base: m[1], side: m[2] === 'l' ? 'left' : 'right' } : { base: raw, side: '' };
-}
-
-const box = document.getElementById('systems');
-const boxes = {};
-SYSTEMS.forEach(([key, label, color, on]) => {
-  const row = document.createElement('div'); row.className = 'sys';
-  row.innerHTML = `<input type="checkbox" aria-label="Show ${label}"><span class="dot" style="background:#${color.toString(16).padStart(6, '0')}"></span><button class="name">${label}</button><span class="count"></span>`;
-  const cb = row.querySelector('input'); cb.checked = on; boxes[key] = { cb, count: row.querySelector('.count') };
-  cb.onchange = () => setVisible(key, cb.checked);
-  row.querySelector('button').onclick = () => SYSTEMS.forEach(([k]) => setVisible(k, k === key));
-  box.appendChild(row);
-});
-function setVisible(key, v) { boxes[key].cb.checked = v; if (groups[key]) groups[key].visible = v; }
-document.getElementById('all').onclick = () => SYSTEMS.forEach(([k]) => setVisible(k, true));
-document.getElementById('none').onclick = () => SYSTEMS.forEach(([k]) => setVisible(k, false));
-
-// per-system opacity, e.g. fade muscles to see organs underneath
-const opSys = document.getElementById('opSys'), opacity = document.getElementById('opacity'), opacities = {};
-opSys.innerHTML = SYSTEMS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
-opSys.value = 'muscular';
-opSys.onchange = () => { opacity.value = Math.round((opacities[opSys.value] ?? 1) * 100); document.getElementById('opVal').textContent = opacity.value + '%'; };
-opacity.oninput = () => {
-  const k = opSys.value, a = opacity.value / 100; opacities[k] = a;
-  document.getElementById('opVal').textContent = opacity.value + '%';
-  parts.forEach(p => { if (p.userData.part.key !== k) return;
-    p.material.transparent = a < 1; p.material.opacity = a; p.material.depthWrite = a === 1; p.renderOrder = a < 1 ? 1 : 0; });
-};
-
-let loaded = 0;
-const loading = document.getElementById('loading');
-await Promise.all(SYSTEMS.map(([key, label, color, on]) => loader.loadAsync(`models/${key}.glb`).then(gltf => {
-  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.65, metalness: 0.05 });
-  const json = gltf.parser.json;
-  gltf.scene.traverse(o => {
-    if (!o.isMesh) return;
-    const a = gltf.parser.associations.get(o);
-    const raw = (a && a.nodes !== undefined && json.nodes[a.nodes].name) || o.name;
-    o.material = mat.clone();
-    o.userData.part = { ...prettyName(raw), system: label, key };
-    parts.push(o);
-  });
-  gltf.scene.visible = on;
-  groups[key] = gltf.scene; scene.add(gltf.scene);
-  boxes[key].count.textContent = new Set(parts.filter(p => p.userData.part.key === key).map(p => p.userData.part.base)).size;
-  loading.textContent = `Loading models… ${++loaded}/${SYSTEMS.length}`;
-}).catch(e => { console.error(key, e); boxes[key].count.textContent = 'failed'; })));
-loading.remove();
-
-// frame the whole body
-const all = new THREE.Box3(); Object.values(groups).forEach(g => all.expandByObject(g));
-const center = all.getCenter(new THREE.Vector3()), size = all.getSize(new THREE.Vector3());
-controls.target.copy(center);
-camera.position.set(center.x, center.y, center.z + size.y * 1.6);
-camera.near = size.y / 1000; camera.far = size.y * 20; camera.updateProjectionMatrix();
-
-const names = [...new Set(parts.map(p => p.userData.part.base))].sort();
-document.getElementById('names').innerHTML = names.map(n => `<option value="${n.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">`).join('');
-
-// picking
-const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(), tip = document.getElementById('tip');
-function pick(e) {
-  const r = renderer.domElement.getBoundingClientRect();
-  mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  ray.setFromCamera(mouse, camera);
-  const hit = ray.intersectObjects(parts.filter(p => p.visible && groups[p.userData.part.key].visible && p.material.opacity >= 0.5), false)[0];
-  return hit && hit.object;
-}
-const label = p => p.base + (p.side ? ` (${p.side})` : '');
-renderer.domElement.addEventListener('pointermove', e => {
-  const o = pick(e);
-  if (!o) { tip.style.display = 'none'; return; }
-  const r = view.getBoundingClientRect();
-  tip.textContent = label(o.userData.part); tip.style.display = 'block';
-  tip.style.left = (e.clientX - r.left + 14) + 'px'; tip.style.top = (e.clientY - r.top + 10) + 'px';
-});
-let down;
-renderer.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
-renderer.domElement.addEventListener('pointerup', e => {
-  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return; // a drag, not a click
-  const o = pick(e); if (o) select(o);
-});
-
-let selected = null;
-function select(o) {
-  if (selected) selected.material.emissive.setHex(0);
-  selected = o; o.material.emissive.copy(highlight).multiplyScalar(0.45);
-  const p = o.userData.part;
-  document.getElementById('dName').textContent = label(p);
-  document.getElementById('dSys').textContent = p.system + ' system';
-  document.getElementById('dBody').innerHTML = detailsHtml(p.base);
-}
-function findDetails(name) {
-  const n = name.toLowerCase().replace(/[()]/g, '');
-  if (DETAILS[n]) return DETAILS[n];
-  // fall back to the longest entry contained in the name, e.g. "humeral head of flexor carpi ulnaris"
-  // whole words only, and don't let a vessel/nerve/bursa borrow its neighbour's notes
-  const kind = /\b(arter(y|ies)|veins?|nerves?|bursa|sheath|branch(es)?|nucle(us|i)|tract|ligament|vein of)\b/;
-  const k = Object.keys(DETAILS).filter(k => new RegExp(`\\b${k}s?\\b`).test(n) && !(kind.test(n) && !kind.test(k)))
-    .sort((a, b) => b.length - a.length)[0];
-  return k && { ...DETAILS[k], partOf: k };
-}
-function detailsHtml(name) {
-  const d = findDetails(name);
-  if (!d) return '<p class="label">No detailed notes for this part yet.</p>';
-  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  let h = d.partOf ? `<p class="label">Part of the ${esc(d.partOf)}</p>` : '';
-  h += `<p class="label">${d.origin ? 'Action' : 'Function'}</p><p>${esc(d.fn)}</p>`;
-  for (const [f, t] of [['origin', 'Origin'], ['insertion', 'Insertion'], ['nerve', 'Nerve supply']])
-    if (d[f]) h += `<p class="label">${t}</p><p>${esc(d[f])}</p>`;
-  if (d.hormones) h += `<p class="label">Hormones secreted</p><ul>${d.hormones.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
-  if (d.notes) h += `<p class="label">Notes</p><p>${esc(d.notes)}</p>`;
-  return h;
-}
-
-document.getElementById('search').addEventListener('change', e => {
-  const q = e.target.value.trim().toLowerCase(), base = p => p.userData.part.base.toLowerCase();
-  // exact name, then partial name, then common names in the notes (e.g. "anterior pituitary" -> Adenohypophysis)
-  const o = q && (parts.find(p => base(p) === q) || parts.find(p => base(p).includes(q))
-    || parts.find(p => { const d = DETAILS[base(p)]; return d && d.fn.toLowerCase().includes(q); }));
-  if (!o) return;
-  SYSTEMS.forEach(([k]) => setVisible(k, k === o.userData.part.key)); // solo its system so it isn't buried
-  o.visible = true; hidden.delete(o);
-  select(o); focusOn(o);
-});
-function focusOn(o) {
-  const b = new THREE.Box3().setFromObject(o), c = b.getCenter(new THREE.Vector3());
-  const d = Math.max(b.getSize(new THREE.Vector3()).length() * 2.5, size.y * 0.08);
-  const dir = camera.position.clone().sub(controls.target).normalize();
-  controls.target.copy(c); camera.position.copy(c).addScaledVector(dir, d);
-}
-document.getElementById('focus').onclick = () => selected && focusOn(selected);
-document.getElementById('hidePart').onclick = () => { if (selected) { selected.visible = false; hidden.add(selected); } };
-document.getElementById('unhide').onclick = () => { hidden.forEach(o => o.visible = true); hidden.clear(); };
-
-renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
-window.__anatomy = { parts, groups, findDetails }; // for testing
-</script>
+<script type="module" src="app.js"></script>
 </body>
 </html>

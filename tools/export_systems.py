@@ -6,7 +6,7 @@ src, out = sys.argv[sys.argv.index('--') + 1:][:2]
 os.makedirs(out, exist_ok=True)
 
 # file -> {top-level group name: system}; groups not listed are dropped
-PLAN = {
+PLAN_ALL = {
     'SkeletalSystem100.fbx': {'*': 'skeletal'},
     'MuscularSystem100.fbx': {'*': 'muscular', 'Fasciae.g': None, 'Synovial bursae.g': None, 'Tendon sheaths.g': None},
     'CardioVascular41.fbx': {'*': 'cardiovascular'},
@@ -17,7 +17,8 @@ PLAN = {
                               'Urinary system.g': 'urinary', 'Genital systems.g': 'reproductive',
                               'Endocrine glands.g': 'endocrine'},
 }
-MAX_FACES = 600_000  # per system; keeps each GLB well under GitHub's 25 MB web-upload limit
+PLAN = {k: v for k, v in PLAN_ALL.items() if not os.environ.get('ZONLY') or k.startswith(os.environ['ZONLY'])}
+MAX_FACES = int(os.environ.get('ZCAP', 600_000))  # per system; ZCAP=1500000 for the high-detail muscles
 
 
 def is_part(o):
@@ -57,7 +58,7 @@ for fname, plan in PLAN.items():
                 m = o.modifiers.new('dec', 'DECIMATE'); m.ratio = max(ratio, 0.05)
             o['zpath'] = group_path(o)
             o.select_set(True)
-        path = os.path.join(out, sysname + '.glb')
+        path = os.path.join(out, sysname + os.environ.get('ZSUFFIX', '') + '.glb')
         bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_apply=True,
                                   export_materials='NONE', export_draco_mesh_compression_enable=True,
                                   export_draco_mesh_compression_level=7, export_yup=True, export_extras=True)

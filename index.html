@@ -57,7 +57,14 @@
   #results button:hover, #results button.on { background:rgba(255,255,255,.07); }
   #results small { color:var(--muted); font-size:12.5px; }
   .iconbtn { width:42px; padding:0; justify-content:center; }
+  /* male / female switch */
+  .sex { display:flex; gap:2px; padding:4px; border-radius:999px; }
+  .sex button { border:0; background:none; height:34px; padding:0 13px; border-radius:999px; cursor:pointer; color:var(--muted); font-weight:600; font-size:13.5px; display:flex; align-items:center; gap:6px; transition:background .2s, color .2s; }
+  .sex button b { font-size:15px; line-height:1; }
+  .sex button[data-sex=male].on { background:rgba(90,145,255,.22); color:#9cc0ff; }
+  .sex button[data-sex=female].on { background:rgba(255,110,170,.22); color:#ffa3cb; }
 
+  #fsBtn { display:none; }
   /* panels */
   .panel { position:fixed; border-radius:22px; z-index:5; display:flex; flex-direction:column; overflow:hidden; }
   #left { top:74px; left:16px; bottom:16px; width:356px; transform:translateX(calc(-100% - 32px)); opacity:0; visibility:hidden;
@@ -85,6 +92,8 @@
   .chevb { width:24px; }
   .chev { transition:transform .25s var(--ease); width:15px; height:15px; }
   .open > .row .chev { transform:rotate(90deg); }
+  .leaf { display:block; width:100%; text-align:left; border:0; background:none; color:var(--soft); padding:9px 10px; border-radius:10px; cursor:pointer; font-size:13.5px; min-height:40px; }
+  .leaf:hover { background:rgba(232,185,90,.1); color:var(--accent2); }
   .kids { display:none; margin-left:22px; padding-left:6px; border-left:1px solid var(--line); }
   .open > .kids { display:block; animation:fadeIn .3s var(--ease); }
   @keyframes fadeIn { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:none; } }
@@ -95,7 +104,14 @@
   /* part card */
   #card { top:74px; right:16px; bottom:16px; width:360px; transform:translateX(calc(100% + 32px)); opacity:0; visibility:hidden; transition:transform .4s var(--ease), opacity .3s, visibility .4s; }
   #card.show { transform:none; opacity:1; visibility:visible; }
-  #card .crumbs { color:var(--muted); font-size:12.5px; padding-right:36px; line-height:1.5; }
+  #card .crumbs { color:var(--muted); font-size:12.5px; padding-right:36px; line-height:1.5; display:flex; flex-wrap:wrap; align-items:center; gap:2px 4px; }
+  #card .crumbs button { border:0; background:none; color:var(--muted); padding:2px 4px; border-radius:6px; cursor:pointer; font-size:12.5px; }
+  #card .crumbs button:hover { color:var(--accent2); background:rgba(255,255,255,.06); }
+  #card .crumbs span { opacity:.5; }
+  #grab { display:none; }
+  .near { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+  .near button { border:1px solid var(--line); background:rgba(255,255,255,.04); color:var(--soft); border-radius:999px; padding:6px 12px; cursor:pointer; font-size:13px; text-align:left; }
+  .near button:hover { border-color:rgba(232,185,90,.55); color:var(--accent2); }
   #cName { font-size:25px; font-weight:700; margin:8px 0 2px; line-height:1.18; letter-spacing:-.025em; }
   #cAka { color:var(--muted); font-size:13px; }
   .chips { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
@@ -204,19 +220,49 @@
 
   @media (max-width: 860px) {
     #top { top:12px; left:12px; right:12px; gap:8px; }
-    #left { top:66px; left:12px; width:calc(100vw - 24px); bottom:auto; max-height:58vh; }
+    #left { top:124px; left:12px; width:calc(100vw - 24px); bottom:auto; max-height:58vh; }
     #toggleLeft .lbl, .brand { display:none; }
     #toggleLeft { width:42px; padding:0; justify-content:center; }
     #card { left:12px; right:12px; width:auto; top:auto; height:52vh; bottom:80px; transform:translateY(calc(100% + 100px)); }
-    #searchWrap { width:auto; flex:1; }
+    #top { flex-wrap:wrap; }
+    #searchWrap { order:5; flex-basis:100%; width:auto; margin:0; } /* search gets its own full-width row */
+    .sex { margin-right:auto; }
     #bar { bottom:14px; max-width:calc(100vw - 16px); }
     #bar .lbl { display:none; }
     #bar .tb { padding:0 12px; }
     #reset { padding:0 14px; }
     #starters { bottom:76px; }
-    #orient { top:66px; bottom:auto; right:12px; width:64px; height:64px; }
+    #orient { top:124px; bottom:auto; right:12px; width:64px; height:64px; }
     #orient small { display:none; }
     body.card-open #orient { right:12px; }
+    /* touch: every target at least a fingertip wide */
+    .ib { width:44px; height:44px; }
+    #bar .tb, #reset, .pbtn, #search { height:46px; }
+    #bar .tb.sq { width:46px; }
+    #starters { gap:8px; }
+    #starters .pbtn { height:44px; padding:0 14px 0 12px; font-size:14.5px; }
+    #search { font-size:16px; } /* 16px stops iOS zooming in on focus */
+    #results { position:fixed; left:12px; right:12px; top:124px; max-height:55vh; }
+    #results button { padding:13px 12px; font-size:15px; }
+    .sex button { height:38px; padding:0 11px; }
+    .sex button span { display:none; }
+    #fsBtn:not([hidden]) { display:inline-flex; }
+    /* info card = bottom sheet: swipe down to close, up for more */
+    #card { left:0; right:0; bottom:0; top:auto; height:50vh; border-radius:24px 24px 0 0; z-index:8; transform:translateY(105%); transition:transform .35s var(--ease), height .35s var(--ease), opacity .3s, visibility .35s; }
+    #card.full { height:88vh; }
+    #grab { display:block; width:44px; height:5px; border-radius:3px; background:rgba(255,255,255,.28); margin:10px auto -6px; }
+    #card .phead { touch-action:none; }
+    #cName { font-size:24px; }
+    #cBody p, #cBody ul { font-size:16px; }
+    .actions button { font-size:12.5px; min-height:60px; }
+    .leaf, .near button { font-size:15px; min-height:44px; }
+  }
+  @media (max-height: 500px) and (orientation: landscape) { /* phone turned sideways */
+    #card { left:auto; right:12px; top:12px; bottom:12px; width:min(380px, 46vw); height:auto; border-radius:22px; transform:translateX(110%); }
+    #card.full { height:auto; }
+    #grab, #starters, #orient { display:none; }
+    #left { max-height:calc(100vh - 80px); width:min(380px, 50vw); }
+    #bar { left:12px; transform:none; bottom:10px; }
   }
   @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }
 </style>
@@ -273,11 +319,16 @@
 <div id="top">
   <button class="pbtn" id="toggleLeft" aria-label="Body systems" aria-expanded="false" title="Body systems (S)"><svg class="icon"><use href="#i-layers"/></svg><span class="lbl">Systems</span></button>
   <div class="brand glass"><span class="logo"><svg><use href="#logo"/></svg></span><span>Human <b>Anatomy</b> 3D</span></div>
+  <div class="sex glass" role="group" aria-label="Body">
+    <button data-sex="male" aria-label="Male body" title="Male body"><b>♂</b><span>Male</span></button>
+    <button data-sex="female" aria-label="Female body" title="Female body"><b>♀</b><span>Female</span></button>
+  </div>
   <div id="searchWrap">
     <svg class="icon"><use href="#i-search"/></svg>
     <input id="search" type="search" placeholder="Search a body part, e.g. heart or femur" aria-label="Search a body part" autocomplete="off">
     <div id="results" class="glass" role="listbox"></div>
   </div>
+  <button class="pbtn iconbtn" id="fsBtn" aria-label="Full screen" title="Full screen" hidden><svg class="icon"><use href="#i-center"/></svg></button>
   <button class="pbtn iconbtn" id="helpBtn" aria-label="Help" title="Help"><svg class="icon"><use href="#i-help"/></svg></button>
 </div>
 
@@ -302,6 +353,7 @@
 <aside class="panel glass" id="card" aria-live="polite">
   <button class="ib" id="closeCard" aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
   <div class="phead">
+    <div id="grab" aria-hidden="true"></div>
     <div class="crumbs" id="cCrumbs"></div>
     <div id="cName"></div>
     <div id="cAka" hidden></div>
@@ -315,7 +367,7 @@
     <button data-act="center" title="Zoom in on this part (C)"><svg class="icon"><use href="#i-zoom"/></svg>Zoom to</button>
     <button data-act="pin" title="Pin a name label (P)"><svg class="icon"><use href="#i-pin"/></svg>Pin label</button>
     <button data-act="reveal" title="Show all hidden parts (R)"><svg class="icon"><use href="#i-reveal"/></svg>Show all</button>
-    <button data-act="close" title="Close (Esc)"><svg class="icon"><use href="#i-x"/></svg>Close</button>
+    <button data-act="inside" title="Cut it open to see inside (L)"><svg class="icon"><use href="#i-layers"/></svg>Look inside</button>
   </div>
   <div class="divider"></div>
   <div id="cBody"></div>
@@ -396,10 +448,11 @@
       <tr><td>Back to the start</td><td>Reset view, or double-click empty space</td></tr>
       <tr><td>Show only / Hide / See-through / Fade others</td><td>I / H / T / F</td></tr>
       <tr><td>Zoom to / Pin / Show all / Close</td><td>C / P / R / Esc</td></tr>
+      <tr><td>Look inside the selected part</td><td>L</td></tr>
       <tr><td>Open or close Body systems</td><td>S</td></tr>
       <tr><td>Undo / Redo</td><td>Ctrl/Cmd+Z / +Shift</td></tr>
     </table>
-    <p class="foot">3D models and descriptions: <a href="https://www.z-anatomy.com/" target="_blank" rel="noopener">Z-Anatomy</a> (CC BY-SA 4.0; descriptions partly from Wikipedia, CC BY-SA). Simplified for the web. For study, not medical advice.</p>
+    <p class="foot">3D models and descriptions: <a href="https://www.z-anatomy.com/" target="_blank" rel="noopener">Z-Anatomy</a> (CC BY-SA 4.0; descriptions partly from Wikipedia, CC BY-SA). Female organs: <a href="https://humanatlas.io/3d-reference-library" target="_blank" rel="noopener">HuBMAP Human Reference Atlas</a> (Visible Human Female, CC BY 4.0), fitted to this body. Latin names: Z-Anatomy TA2. Simplified for the web. For study, not medical advice.</p>
     <div class="hb"><button class="btn" id="tourAgain"><svg class="icon" style="vertical-align:-4px;margin-right:4px"><use href="#i-play"/></svg>Take the tour</button><button class="btn" id="helpClose">Got it</button></div>
   </div>
 </div>

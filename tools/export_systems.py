@@ -12,15 +12,25 @@ PLAN = {
     'CardioVascular41.fbx': {'*': 'cardiovascular'},
     'NervousSystem100.fbx': {'*': 'nervous'},
     'LymphoidOrgans100.fbx': {'*': 'lymphatic'},
+    'Joints100.fbx': {'*': 'joints'},
     'VisceralSystem100.fbx': {'Digestive system.g': 'digestive', 'Respiratory system.g': 'respiratory',
                               'Urinary system.g': 'urinary', 'Genital systems.g': 'reproductive',
                               'Endocrine glands.g': 'endocrine'},
 }
-MAX_FACES = 350_000  # per system; keeps each GLB well under GitHub's 25 MB web-upload limit
+MAX_FACES = 600_000  # per system; keeps each GLB well under GitHub's 25 MB web-upload limit
 
 
 def is_part(o):
     return o.type == 'MESH' and len(o.data.polygons) > 12 and not re.search(r'\.(?!l$|r$)[a-z0-9]+$', o.name)
+
+
+def group_path(o):
+    # ancestor group names, root first, e.g. "Axial skeleton > Vertebral column"; used for the filter tree
+    names = []
+    while o.parent:
+        o = o.parent
+        if o.name.endswith('.g'): names.append(o.name[:-2])
+    return ' > '.join(reversed(names))
 
 
 def root(o):
@@ -45,11 +55,12 @@ for fname, plan in PLAN.items():
         for o in objs:
             if ratio < 1.0 and len(o.data.polygons) > 200:
                 m = o.modifiers.new('dec', 'DECIMATE'); m.ratio = max(ratio, 0.05)
+            o['zpath'] = group_path(o)
             o.select_set(True)
         path = os.path.join(out, sysname + '.glb')
         bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_apply=True,
                                   export_materials='NONE', export_draco_mesh_compression_enable=True,
-                                  export_draco_mesh_compression_level=7, export_yup=True)
+                                  export_draco_mesh_compression_level=7, export_yup=True, export_extras=True)
         systems[sysname] = (len(objs), faces, round(os.path.getsize(path) / 1e6, 1))
         print('EXPORTED', sysname, systems[sysname], 'ratio', round(ratio, 2))
 

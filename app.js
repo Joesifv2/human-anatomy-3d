@@ -95,6 +95,8 @@ for (const [sys] of SYSTEMS) {
   const ps = parts.filter(p => p.sys === sys), tops = new Set(ps.map(p => p.path[0]));
   if (tops.size === 1) ps.forEach(p => p.path = p.path.slice(1));
 }
+// nose and larynx cartilages aren't bone: Z-Anatomy files them under Skeleton, show them with Respiratory
+parts.forEach(p => { if (p.sys === 'skeletal' && /^(Nasal|Laryngeal) cartilages$/.test(p.path[0])) { p.sys = 'respiratory'; p.path.unshift(p.path[0][0] === 'N' ? 'Nose' : 'Larynx'); } });
 parts.forEach(p => p.group = p.path.join(' > '));
 
 // frame + pedestal

@@ -197,7 +197,8 @@ $('lodGroups').onclick = () => { lod = 'groups'; $('lodGroups').classList.add('o
 $('lodParts').onclick = () => { lod = 'parts'; $('lodParts').classList.add('on'); $('lodGroups').classList.remove('on'); };
 $('showAll').onclick = () => { commit(); st.fill(0); fadeRest = false; apply(); };
 $('resetAll').onclick = () => { commit(); st.fill(0); fadeRest = false; setXray('normal'); setPlane('none'); deselect(); apply(); frame(); };
-$('toggleLeft').onclick = () => $('left').classList.toggle('show');
+function toggleLeft() { const on = $('left').classList.toggle('show'); $('toggleLeft').classList.toggle('on', on); $('toggleLeft').setAttribute('aria-expanded', on); }
+$('toggleLeft').onclick = toggleLeft;
 
 // ---------- picking ----------
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), tip = $('tip');
@@ -268,6 +269,7 @@ function showCard() {
   renderBody(title);
 }
 function renderBody(title) {
+  if (!sel.length) return; // deselected while the descriptions were loading
   const body = $('cBody');
   let h = factsHtml(title);
   const p = parts[sel[0]], keys = [title, ...p.path.slice().reverse()].map(k => k.toLowerCase());
@@ -277,6 +279,8 @@ function renderBody(title) {
   else if (!DESCR) { h += '<p class="muted">Loading description…</p>'; loadDescr().then(() => { if ($('cName').textContent === title) renderBody(title); }); }
   else if (!h) h = '<p class="muted">No description for this part yet.</p>';
   body.innerHTML = h; body.scrollTop = 0;
+  const more = $('moreBtn');
+  if (more) { if (!$('moreText').textContent.trim()) more.remove(); else more.onclick = () => { const open = $('moreText').hidden; $('moreText').hidden = !open; more.textContent = open ? 'Show less' : 'Show more'; more.setAttribute('aria-expanded', open); }; }
 }
 function findDetails(name) {
   const n = name.toLowerCase().replace(/[()]/g, '');
@@ -296,15 +300,16 @@ function factsHtml(name) {
   return h + '</div>';
 }
 function descrHtml(t) {
-  let h = '<h4>Description</h4>';
+  let h = '<h4>Description</h4>', n = 0, folded = false;
   for (const line of t.split('\n')) {
     const s = line.trim(); if (!s) continue;
     let m;
     if ((m = s.match(/^===+\s*(.+?)\s*===+$/))) h += `<h5>${esc(m[1])}</h5>`;
     else if ((m = s.match(/^==\s*(.+?)\s*==$/))) h += `<h4>${esc(m[1])}</h4>`;
-    else h += `<p>${esc(s)}</p>`;
+    else { h += `<p>${esc(s)}</p>`; n++; }
+    if (n === 2 && !folded) { folded = true; h += '<div id="moreText" hidden>'; }
   }
-  return h;
+  return folded ? h + '</div><button id="moreBtn" aria-expanded="false">Show more</button>' : h;
 }
 
 // ---------- actions ----------
@@ -323,6 +328,7 @@ addEventListener('keydown', e => {
   if (e.target.matches('input, textarea')) { if (e.key === 'Escape') e.target.blur(); return; }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); return; }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key.toLowerCase() === 's') { e.preventDefault(); toggleLeft(); return; }
   const map = { i: 'isolate', h: 'hide', t: 'see', f: 'fade', c: 'center', p: 'pin', r: 'reveal', escape: 'close' };
   const a = map[e.key.toLowerCase()]; if (a) { e.preventDefault(); ACTIONS[a](); }
   if (e.key === '?') $('help').classList.add('show');

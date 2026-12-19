@@ -36,7 +36,8 @@
 
   /* panels */
   .panel { position:fixed; background:var(--panel); border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow); backdrop-filter:blur(8px); z-index:4; }
-  #left { top:66px; left:12px; bottom:12px; width:320px; display:flex; flex-direction:column; }
+  #left { top:66px; left:12px; bottom:12px; width:320px; display:flex; flex-direction:column; transform:translateX(calc(-100% - 24px)); visibility:hidden; transition:transform .25s ease, visibility .25s; }
+  #left.show { transform:none; visibility:visible; }
   #left header, #card header { padding:14px 16px 10px; border-bottom:1px solid var(--line); }
   h2 { margin:0; font-size:15px; font-weight:600; }
   .sub { color:var(--muted); font-size:12px; margin-top:2px; }
@@ -76,6 +77,7 @@
   #cBody h4 { margin:14px 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--accent); }
   #cBody h5 { margin:10px 0 2px; font-size:13px; }
   #cBody p { margin:0 0 8px; color:#d7d4ce; }
+  #moreBtn { border:0; background:none; color:var(--accent); cursor:pointer; padding:2px 0; font-weight:600; }
   #cBody ul { margin:0 0 8px; padding-left:18px; color:#d7d4ce; }
   .facts { background:rgba(232,185,90,.07); border:1px solid rgba(232,185,90,.18); border-radius:10px; padding:4px 12px 6px; margin-bottom:6px; }
   .muted { color:var(--muted); }
@@ -112,11 +114,11 @@
   #help td:last-child { text-align:right; color:var(--muted); }
   #help p.foot { color:var(--muted); font-size:12px; margin:14px 0 0; }
   #help a { color:var(--muted); }
-  #toggleLeft { display:none; }
+  #toggleLeft { width:auto; padding:0 14px 0 12px; border-radius:999px; gap:8px; display:flex; align-items:center; }
+  #toggleLeft.on { border-color:var(--accent); color:var(--accent2); }
   @media (max-width: 860px) {
-    #left { width:calc(100vw - 24px); bottom:auto; max-height:55vh; display:none; }
-    #left.show { display:flex; }
-    #toggleLeft { display:grid; }
+    #left { width:calc(100vw - 24px); bottom:auto; max-height:55vh; }
+    #toggleLeft .lbl { display:none; }
     #card { width:calc(100vw - 24px); top:auto; height:50vh; bottom:76px; }
     #searchWrap { width:auto; flex:1; }
     .brand { display:none; }
@@ -152,7 +154,7 @@
 <div id="loading"><div><div>Loading the body…</div><div class="bar"><i id="loadBar"></i></div></div></div>
 
 <div id="top">
-  <button class="round" id="toggleLeft" aria-label="Show systems"><svg class="icon"><use href="#i-menu"/></svg></button>
+  <button class="round" id="toggleLeft" aria-label="Body systems" aria-expanded="false" title="Body systems (S)"><svg class="icon"><use href="#i-layers"/></svg><span class="lbl">Systems</span></button>
   <div class="brand">Human <span>Anatomy</span> 3D</div>
   <div id="searchWrap">
     <svg class="icon"><use href="#i-search"/></svg>
@@ -255,6 +257,7 @@
       <tr><td>Back to the full view</td><td>Double-click empty space</td></tr>
       <tr><td>Isolate / Hide / See-through / Fade rest</td><td>I / H / T / F</td></tr>
       <tr><td>Center / Pin / Reveal all / Deselect</td><td>C / P / R / Esc</td></tr>
+      <tr><td>Open / close the systems panel</td><td>S</td></tr>
       <tr><td>Undo / Redo</td><td>Ctrl/Cmd+Z / +Shift</td></tr>
     </table>
     <p class="foot">3D models and descriptions: <a href="https://www.z-anatomy.com/" target="_blank" rel="noopener">Z-Anatomy</a> (CC BY-SA 4.0; descriptions partly from Wikipedia, CC BY-SA). Simplified for the web. For study, not medical advice.</p>
